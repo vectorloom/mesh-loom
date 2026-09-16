@@ -71,7 +71,7 @@ var apiVersionSet = app.NewApiVersionSet()
     .ReportApiVersions()
     .Build();
 
-var v1 = app.MapGroup("/v{version:apiVersion}").WithApiVersionSet(apiVersionSet);
+var v1 = app.MapGroup("/v1").WithApiVersionSet(apiVersionSet);
 v1.MapShipmentEndpoints();
 
 if (app.Environment.IsDevelopment())
