@@ -1,0 +1,76 @@
+﻿services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: mesh-loom-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
+      MSSQL_PID: Developer
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+
+  servicebus-emulator-db:
+    image: mcr.microsoft.com/azure-sql-edge:latest
+    container_name: mesh-loom-servicebus-db
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
+    ports:
+      - "1434:1433"
+
+  servicebus-emulator:
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
+    container_name: mesh-loom-servicebus
+    depends_on:
+      - servicebus-emulator-db
+    environment:
+      SQL_SERVER: servicebus-emulator-db
+      SQL_DATABASE: AzureServiceBusEmulatorDb
+      SQL_USERNAME: sa
+      SQL_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
+      ACCEPT_EULA: "Y"
+      ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+    ports:
+      - "5672:5672"
+      - "9090:9090"
+    volumes:
+      - ./servicebus-config:/ServiceBus/Config
+
+  eventgridemulator:
+    image: workleap/eventgridemulator:latest
+    container_name: mesh-loom-eventgrid
+    ports:
+      - "6500:6500"
+    volumes:
+      - ./eventgrid-config/appsettings.json:/app/appsettings.json:ro
+
+  analytics-sink:
+    image: mendhak/http-https-echo:latest
+    container_name: mesh-loom-analytics-sink
+    ports:
+      - "6501:80"
+
+  seq:
+    image: datalust/seq:latest
+    container_name: mesh-loom-seq
+    environment:
+      ACCEPT_EULA: "Y"
+      SEQ_FIRSTRUN_ADMINPASSWORD: ${SEQ_ADMIN_PASSWORD:-Password123!}
+    ports:
+      - "5341:5341"
+      - "8080:80"
+
+  aspire-dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:latest
+    container_name: mesh-loom-aspire-dashboard
+    environment:
+      DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://0.0.0.0:18889
+    ports:
+      - "18888:18888"
+      - "18889:18889"
+
+volumes:
+  sqlserver-data:

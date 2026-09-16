@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BuildingBlocks.Messaging/BuildingBlocks.Messaging.csproj" />
+    <Project Path="src/BuildingBlocks.Observability/BuildingBlocks.Observability.csproj" />
+    <Project Path="src/Integration.EventBus/Integration.EventBus.csproj" />
+    <Project Path="src/Processing.Rules/Processing.Rules.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Integration.EventBus.Tests/Integration.EventBus.Tests.csproj" />
+    <Project Path="tests/Processing.Rules.Tests/Processing.Rules.Tests.csproj" />
+  </Folder>
+</Solution>

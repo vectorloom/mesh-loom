@@ -1,0 +1,29 @@
+## .NET build artifacts
+**/[Bb]in/
+**/[Oo]bj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+## Logs
+*.log
+
+## Editor/IDE
+.vs/
+.vscode/
+
+## Local databases
+*.db
+*.db-shm
+*.db-wal
+
+## Secrets
+.env
+.env.*
+!.env.example
+appsettings.Development.json
+appsettings.Local.json
+**/appsettings.Development.json
+**/appsettings.Local.json
+**/local.settings.json

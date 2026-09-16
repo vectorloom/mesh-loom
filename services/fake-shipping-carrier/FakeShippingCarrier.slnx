@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FakeShippingCarrier.Contracts/FakeShippingCarrier.Contracts.csproj" />
+    <Project Path="src/FakeShippingCarrier/FakeShippingCarrier.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FakeShippingCarrier.Tests/FakeShippingCarrier.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,16 @@
+﻿{
+  "UserConfig": {
+    "Namespaces": [
+      {
+        "Name": "default",
+        "Queues": [
+          { "Name": "payment-queue" },
+          { "Name": "inventory-queue" },
+          { "Name": "shipping-queue" },
+          { "Name": "order-placed-trigger" }
+        ],
+        "Topics": []
+      }
+    ]
+  }
+}

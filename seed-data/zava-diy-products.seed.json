@@ -1,0 +1,794 @@
+[
+  {
+    "name": "Professional Claw Hammer 16oz",
+    "sku": "HTHM001600",
+    "category": "Hand Tools",
+    "subcategory": "Hammers",
+    "price": 28,
+    "description": "High-quality steel claw hammer with comfortable fiberglass handle, perfect for framing and general construction work.",
+    "stockLevel": 25
+  },
+  {
+    "name": "Phillips Screwdriver Set",
+    "sku": "HTSD010001",
+    "category": "Hand Tools",
+    "subcategory": "Screwdrivers",
+    "price": 16,
+    "description": "Complete Phillips head screwdriver set with magnetic tips and comfortable cushion grips in multiple sizes.",
+    "stockLevel": 79
+  },
+  {
+    "name": "Combination Wrench Set SAE",
+    "sku": "HTWR000001",
+    "category": "Hand Tools",
+    "subcategory": "Wrenches",
+    "price": 45,
+    "description": "Standard SAE combination wrenches from 1/4-inch to 1-inch with chrome-vanadium steel construction.",
+    "stockLevel": 89
+  },
+  {
+    "name": "Needle-Nose Pliers 6-inch",
+    "sku": "HTPL000006",
+    "category": "Hand Tools",
+    "subcategory": "Pliers",
+    "price": 15,
+    "description": "Long-nose pliers with serrated jaws for gripping small objects and working in tight spaces.",
+    "stockLevel": 71
+  },
+  {
+    "name": "Coping Saw",
+    "sku": "HTHS000010",
+    "category": "Hand Tools",
+    "subcategory": "Hand Saws",
+    "price": 13,
+    "description": "Fine-blade coping saw with adjustable frame for intricate curves and detailed woodworking cuts.",
+    "stockLevel": 25
+  },
+  {
+    "name": "Wood Rasp Set",
+    "sku": "HTFR000011",
+    "category": "Hand Tools",
+    "subcategory": "Files & Rasps",
+    "price": 14,
+    "description": "Coarse wood rasps for rapid material removal and shaping of wood surfaces.",
+    "stockLevel": 69
+  },
+  {
+    "name": "Tape Measure 25-foot",
+    "sku": "HTMT000013",
+    "category": "Hand Tools",
+    "subcategory": "Measuring Tools",
+    "price": 14,
+    "description": "Heavy-duty tape measure with standout blade and magnetic tip for one-person measuring.",
+    "stockLevel": 50
+  },
+  {
+    "name": "Metric Hex Key Set",
+    "sku": "HTAK000018",
+    "category": "Hand Tools",
+    "subcategory": "Allen Keys",
+    "price": 12,
+    "description": "Complete metric hex key set from 1.5mm to 10mm in convenient folding case.",
+    "stockLevel": 19
+  },
+  {
+    "name": "Cordless Drill 18V Li-Ion",
+    "sku": "PTDR000001",
+    "category": "Power Tools",
+    "subcategory": "Drills",
+    "price": 115,
+    "description": "Professional cordless drill with lithium-ion battery, variable speed control, and LED work light.",
+    "stockLevel": 3
+  },
+  {
+    "name": "Circular Saw 7-1/4 inch",
+    "sku": "PTCS000006",
+    "category": "Power Tools",
+    "subcategory": "Circular Saws",
+    "price": 170,
+    "description": "Powerful circular saw with carbide-tipped blade for cutting lumber and sheet materials.",
+    "stockLevel": 49
+  },
+  {
+    "name": "Orbital Sander 1/4 Sheet",
+    "sku": "PTSA000011",
+    "category": "Power Tools",
+    "subcategory": "Sanders",
+    "price": 67,
+    "description": "Variable-speed orbital sander with dust collection system for smooth wood finishing.",
+    "stockLevel": 43
+  },
+  {
+    "name": "Variable Speed Jigsaw",
+    "sku": "PTJS000016",
+    "category": "Power Tools",
+    "subcategory": "Jigsaws",
+    "price": 92,
+    "description": "Precision jigsaw with orbital action and variable speed control for curved and straight cuts.",
+    "stockLevel": 73
+  },
+  {
+    "name": "Angle Grinder 4-1/2 inch",
+    "sku": "PTAG000021",
+    "category": "Power Tools",
+    "subcategory": "Angle Grinders",
+    "price": 82,
+    "description": "Compact angle grinder for cutting, grinding, and polishing metal and masonry.",
+    "stockLevel": 78
+  },
+  {
+    "name": "Reciprocating Saw Corded",
+    "sku": "PTRS000026",
+    "category": "Power Tools",
+    "subcategory": "Reciprocating Saws",
+    "price": 107,
+    "description": "Powerful corded reciprocating saw for demolition and rough cutting applications.",
+    "stockLevel": 91
+  },
+  {
+    "name": "Fixed Base Router 1-3/4 HP",
+    "sku": "PTRT000030",
+    "category": "Power Tools",
+    "subcategory": "Routers",
+    "price": 135,
+    "description": "Precision fixed base router with micro-adjustment and dust collection for edge work.",
+    "stockLevel": 8
+  },
+  {
+    "name": "Impact Driver 18V",
+    "sku": "PTID000035",
+    "category": "Power Tools",
+    "subcategory": "Impact Drivers",
+    "price": 100,
+    "description": "High-torque impact driver with hex chuck for driving screws and bolts efficiently.",
+    "stockLevel": 100
+  },
+  {
+    "name": "Belt Sander 3x21 inch",
+    "sku": "PTBS000040",
+    "category": "Power Tools",
+    "subcategory": "Belt Sanders",
+    "price": 122,
+    "description": "Professional belt sander for aggressive material removal and surface preparation.",
+    "stockLevel": 55
+  },
+  {
+    "name": "Compound Miter Saw 10-inch",
+    "sku": "PTMS000045",
+    "category": "Power Tools",
+    "subcategory": "Miter Saws",
+    "price": 275,
+    "description": "Precision compound miter saw for accurate crosscuts and miter cuts with laser guide.",
+    "stockLevel": 68
+  },
+  {
+    "name": "Premium Interior Latex Flat",
+    "sku": "PFIP000001",
+    "category": "Paint & Finishes",
+    "subcategory": "Interior Paint",
+    "price": 40,
+    "description": "High-quality flat interior paint with excellent coverage and hide, perfect for ceilings and low-traffic areas.",
+    "stockLevel": 19
+  },
+  {
+    "name": "Exterior Latex Paint Satin",
+    "sku": "PFEP000006",
+    "category": "Paint & Finishes",
+    "subcategory": "Exterior Paint",
+    "price": 50,
+    "description": "Weather-resistant exterior paint with satin finish for siding, trim, and outdoor surfaces.",
+    "stockLevel": 93
+  },
+  {
+    "name": "Universal Bonding Primer",
+    "sku": "PFPR000011",
+    "category": "Paint & Finishes",
+    "subcategory": "Primer",
+    "price": 32,
+    "description": "High-adhesion primer for all surfaces including wood, metal, drywall, and previously painted surfaces.",
+    "stockLevel": 96
+  },
+  {
+    "name": "Synthetic Brush Set",
+    "sku": "PFBR000016",
+    "category": "Paint & Finishes",
+    "subcategory": "Brushes",
+    "price": 16,
+    "description": "Professional synthetic bristle brushes for latex paints with excellent paint pickup and smooth finish.",
+    "stockLevel": 86
+  },
+  {
+    "name": "Roller Frame 9-inch",
+    "sku": "PFRL000021",
+    "category": "Paint & Finishes",
+    "subcategory": "Rollers",
+    "price": 10,
+    "description": "Heavy-duty roller frame with threaded handle attachment and cage design for various cover types.",
+    "stockLevel": 90
+  },
+  {
+    "name": "Aerosol Primer Spray",
+    "sku": "PFSP000026",
+    "category": "Paint & Finishes",
+    "subcategory": "Spray Paint",
+    "price": 7,
+    "description": "Fast-drying spray primer for metal, wood, and plastic with excellent adhesion and coverage.",
+    "stockLevel": 76
+  },
+  {
+    "name": "Oil-Based Wood Stain",
+    "sku": "PFWS000031",
+    "category": "Paint & Finishes",
+    "subcategory": "Wood Stain",
+    "price": 29,
+    "description": "Penetrating oil-based stain that enhances wood grain with rich, deep color and natural look.",
+    "stockLevel": 24
+  },
+  {
+    "name": "Clear Polyurethane Satin",
+    "sku": "PFPU000036",
+    "category": "Paint & Finishes",
+    "subcategory": "Polyurethane",
+    "price": 36,
+    "description": "Durable polyurethane finish with satin sheen for wood floors, furniture, and cabinets.",
+    "stockLevel": 58
+  },
+  {
+    "name": "Disposable Paint Tray Set",
+    "sku": "PFPT000041",
+    "category": "Paint & Finishes",
+    "subcategory": "Paint Trays",
+    "price": 6,
+    "description": "Lightweight disposable paint trays with liners for easy cleanup and multiple project use.",
+    "stockLevel": 12
+  },
+  {
+    "name": "Canvas Drop Cloth 9x12",
+    "sku": "PFDC000046",
+    "category": "Paint & Finishes",
+    "subcategory": "Drop Cloths",
+    "price": 20,
+    "description": "Heavy-duty canvas drop cloth for floor protection during painting with absorbent cotton material.",
+    "stockLevel": 53
+  },
+  {
+    "name": "Wood Screw Assortment",
+    "sku": "HWSC000001",
+    "category": "Hardware",
+    "subcategory": "Screws",
+    "price": 12,
+    "description": "Comprehensive collection of wood screws in various lengths from 1/2-inch to 3-inch with Phillips and Robertson drives.",
+    "stockLevel": 14
+  },
+  {
+    "name": "Common Nail Assortment",
+    "sku": "HWNA000006",
+    "category": "Hardware",
+    "subcategory": "Nails",
+    "price": 16,
+    "description": "Traditional common nails from 6d to 16d for general construction and framing applications.",
+    "stockLevel": 72
+  },
+  {
+    "name": "Hex Bolt Kit Grade 5",
+    "sku": "HWBO000011",
+    "category": "Hardware",
+    "subcategory": "Bolts",
+    "price": 24,
+    "description": "High-strength Grade 5 hex bolts with matching nuts and washers in popular sizes from 1/4-inch to 1/2-inch.",
+    "stockLevel": 96
+  },
+  {
+    "name": "Flat Washer Assortment SAE",
+    "sku": "HWWA000016",
+    "category": "Hardware",
+    "subcategory": "Washers",
+    "price": 8,
+    "description": "Standard flat washers in SAE sizes to distribute load and prevent bolt head pull-through.",
+    "stockLevel": 57
+  },
+  {
+    "name": "Butt Hinge 3-1/2 inch",
+    "sku": "HWHI000021",
+    "category": "Hardware",
+    "subcategory": "Hinges",
+    "price": 16,
+    "description": "Standard door butt hinges with removable pins and screw holes for interior door hanging.",
+    "stockLevel": 59
+  },
+  {
+    "name": "Cabinet Knob Set Brushed Nickel",
+    "sku": "HWHK000026",
+    "category": "Hardware",
+    "subcategory": "Handles & Knobs",
+    "price": 30,
+    "description": "Modern cabinet knobs in brushed nickel finish with matching screws and mounting hardware.",
+    "stockLevel": 5
+  },
+  {
+    "name": "Deadbolt Lock Keyed",
+    "sku": "HWLO000031",
+    "category": "Hardware",
+    "subcategory": "Locks",
+    "price": 45,
+    "description": "Single-cylinder deadbolt lock with pick-resistant pins and hardened steel bolt for security.",
+    "stockLevel": 52
+  },
+  {
+    "name": "Security Hasp 6-inch",
+    "sku": "HWHL000036",
+    "category": "Hardware",
+    "subcategory": "Hasps & Latches",
+    "price": 12,
+    "description": "Heavy-duty hasp and staple set for padlock security on gates, sheds, and storage areas.",
+    "stockLevel": 59
+  },
+  {
+    "name": "Shelf Bracket 8-inch",
+    "sku": "HWBK000041",
+    "category": "Hardware",
+    "subcategory": "Brackets",
+    "price": 10,
+    "description": "Heavy-duty steel shelf brackets with decorative scrollwork and powder-coated finish.",
+    "stockLevel": 7
+  },
+  {
+    "name": "Swivel Caster 2-inch",
+    "sku": "HWCA000046",
+    "category": "Hardware",
+    "subcategory": "Casters",
+    "price": 15,
+    "description": "Heavy-duty swivel casters with ball bearing races for smooth rolling and 360-degree rotation.",
+    "stockLevel": 67
+  },
+  {
+    "name": "Pressure Treated 2x4x8",
+    "sku": "LBDL000001",
+    "category": "Lumber & Building Materials",
+    "subcategory": "Dimensional Lumber",
+    "price": 8,
+    "description": "Kiln-dried pressure-treated lumber for structural framing and outdoor construction projects.",
+    "stockLevel": 19
+  },
+  {
+    "name": "CDX Plywood 4x8x3/4",
+    "sku": "LBPLY001",
+    "category": "Lumber & Building Materials",
+    "subcategory": "Plywood",
+    "price": 45,
+    "description": "Construction-grade CDX plywood with C-face and D-back for structural sheathing and subflooring.",
+    "stockLevel": 64
+  },
+  {
+    "name": "Standard Drywall 4x8x1/2",
+    "sku": "LBDW000006",
+    "category": "Lumber & Building Materials",
+    "subcategory": "Drywall",
+    "price": 16,
+    "description": "Regular gypsum drywall for interior walls and ceilings in dry locations.",
+    "stockLevel": 88
+  },
+  {
+    "name": "Fiberglass Batts R-13",
+    "sku": "LBIN000011",
+    "category": "Lumber & Building Materials",
+    "subcategory": "Insulation",
+    "price": 32,
+    "description": "Standard fiberglass insulation batts for 2x4 wall construction with moisture barrier.",
+    "stockLevel": 82
+  },
+  {
+    "name": "OSB Sheathing 4x8x7/16",
+    "sku": "LBOSB001",
+    "category": "Lumber & Building Materials",
+    "subcategory": "Osb",
+    "price": 29,
+    "description": "Standard OSB sheathing for roof and wall construction with moisture-resistant adhesive.",
+    "stockLevel": 57
+  },
+  {
+    "name": "Crown Molding Pine 8ft",
+    "sku": "LBMLD001",
+    "category": "Lumber & Building Materials",
+    "subcategory": "Molding",
+    "price": 16,
+    "description": "Traditional crown molding in clear pine for elegant interior trim applications.",
+    "stockLevel": 58
+  },
+  {
+    "name": "Pine Board 1x4x8",
+    "sku": "LBTRM001",
+    "category": "Lumber & Building Materials",
+    "subcategory": "Trim Boards",
+    "price": 10,
+    "description": "Clear pine boards for interior trim, shelving, and general construction applications.",
+    "stockLevel": 27
+  },
+  {
+    "name": "Quikrete Mix 80lb",
+    "sku": "LBCNC001",
+    "category": "Lumber & Building Materials",
+    "subcategory": "Concrete Mix",
+    "price": 7,
+    "description": "Fast-setting concrete mix for fence posts, mailboxes, and small concrete projects.",
+    "stockLevel": 70
+  },
+  {
+    "name": "Hardiebacker 3x5x1/4",
+    "sku": "LBCMN001",
+    "category": "Lumber & Building Materials",
+    "subcategory": "Cement Board",
+    "price": 25,
+    "description": "Fiber cement backer board for tile underlayment in wet areas with mold resistance.",
+    "stockLevel": 19
+  },
+  {
+    "name": "PT Post 4x4x8",
+    "sku": "LBTRT001",
+    "category": "Lumber & Building Materials",
+    "subcategory": "Treated Posts",
+    "price": 13,
+    "description": "Pressure-treated fence post with .40 retention for ground contact applications.",
+    "stockLevel": 49
+  },
+  {
+    "name": "Romex Wire 14-2 250ft",
+    "sku": "ELWIR001",
+    "category": "Electrical",
+    "subcategory": "Wire",
+    "price": 50,
+    "description": "14-gauge Romex cable for 15-amp circuits with ground wire for residential electrical installations.",
+    "stockLevel": 93
+  },
+  {
+    "name": "Standard Outlet 15-Amp",
+    "sku": "ELOTL001",
+    "category": "Electrical",
+    "subcategory": "Outlets",
+    "price": 5,
+    "description": "Basic duplex outlet with grounding for general household electrical applications.",
+    "stockLevel": 4
+  },
+  {
+    "name": "Single Pole Switch",
+    "sku": "ELSWT001",
+    "category": "Electrical",
+    "subcategory": "Switches",
+    "price": 6,
+    "description": "Basic single pole light switch for controlling lights from one location.",
+    "stockLevel": 84
+  },
+  {
+    "name": "Single Pole Breaker 15A",
+    "sku": "ELCB000001",
+    "category": "Electrical",
+    "subcategory": "Circuit Breakers",
+    "price": 18,
+    "description": "Standard single pole circuit breaker for 120V residential electrical panels.",
+    "stockLevel": 96
+  },
+  {
+    "name": "EMT Conduit 1/2-inch",
+    "sku": "ELCO000006",
+    "category": "Electrical",
+    "subcategory": "Conduit",
+    "price": 6,
+    "description": "Electrical metallic tubing for protecting wiring in commercial applications.",
+    "stockLevel": 16
+  },
+  {
+    "name": "Outlet Box Single Gang",
+    "sku": "ELJB000011",
+    "category": "Electrical",
+    "subcategory": "Junction Boxes",
+    "price": 4,
+    "description": "Standard single gang electrical box for switches and outlets in wall installations.",
+    "stockLevel": 24
+  },
+  {
+    "name": "Wire Nut Assortment",
+    "sku": "ELWRN001",
+    "category": "Electrical",
+    "subcategory": "Wire Nuts",
+    "price": 8,
+    "description": "Color-coded wire nuts in multiple sizes for various wire gauge combinations.",
+    "stockLevel": 82
+  },
+  {
+    "name": "Indoor Extension Cord 25ft",
+    "sku": "ELEC000016",
+    "category": "Electrical",
+    "subcategory": "Extension Cords",
+    "price": 18,
+    "description": "16-gauge indoor extension cord for household appliances and electronics.",
+    "stockLevel": 98
+  },
+  {
+    "name": "LED Flush Mount Ceiling",
+    "sku": "ELLF000021",
+    "category": "Electrical",
+    "subcategory": "Light Fixtures",
+    "price": 40,
+    "description": "Energy-efficient LED ceiling fixture with modern design and long bulb life.",
+    "stockLevel": 5
+  },
+  {
+    "name": "Vinyl Electrical Tape",
+    "sku": "ELET000026",
+    "category": "Electrical",
+    "subcategory": "Electrical Tape",
+    "price": 4,
+    "description": "Standard black electrical tape for insulating wire connections and splices.",
+    "stockLevel": 95
+  },
+  {
+    "name": "PVC Pipe 3-inch x 10ft",
+    "sku": "PLPVC001",
+    "category": "Plumbing",
+    "subcategory": "Pvc Pipe",
+    "price": 18,
+    "description": "Schedule 40 PVC pipe for main drain lines and sewer connections.",
+    "stockLevel": 16
+  },
+  {
+    "name": "Copper Pipe 1/2-inch Type L",
+    "sku": "PLCPP001",
+    "category": "Plumbing",
+    "subcategory": "Copper Pipe",
+    "price": 38,
+    "description": "Type L copper tubing for hot and cold water supply lines with medium wall thickness.",
+    "stockLevel": 29
+  },
+  {
+    "name": "PVC Elbow Assortment",
+    "sku": "PLPPF001",
+    "category": "Plumbing",
+    "subcategory": "Pipe Fittings",
+    "price": 14,
+    "description": "90-degree PVC elbows in various sizes for changing pipe direction.",
+    "stockLevel": 26
+  },
+  {
+    "name": "Ball Valve 1/2-inch",
+    "sku": "PLVA000001",
+    "category": "Plumbing",
+    "subcategory": "Valves",
+    "price": 14,
+    "description": "Quarter-turn ball valve for water shut-off with full-port design.",
+    "stockLevel": 8
+  },
+  {
+    "name": "Kitchen Sink Faucet",
+    "sku": "PLFCT001",
+    "category": "Plumbing",
+    "subcategory": "Faucets",
+    "price": 82,
+    "description": "Single-handle kitchen faucet with pull-out spray and ceramic disc cartridge.",
+    "stockLevel": 13
+  },
+  {
+    "name": "Toilet Flapper Universal",
+    "sku": "PLTLT001",
+    "category": "Plumbing",
+    "subcategory": "Toilet Parts",
+    "price": 8,
+    "description": "Universal toilet flapper that fits most standard toilet tanks.",
+    "stockLevel": 63
+  },
+  {
+    "name": "Drain Snake 25-foot",
+    "sku": "PLDRN001",
+    "category": "Plumbing",
+    "subcategory": "Drain Cleaning",
+    "price": 25,
+    "description": "Flexible steel drain snake for clearing sink and tub drain clogs.",
+    "stockLevel": 96
+  },
+  {
+    "name": "Foam Pipe Insulation 1/2",
+    "sku": "PLPI000006",
+    "category": "Plumbing",
+    "subcategory": "Pipe Insulation",
+    "price": 6,
+    "description": "Self-sealing foam insulation for 1/2-inch pipes to prevent freezing.",
+    "stockLevel": 48
+  },
+  {
+    "name": "Plumber's Putty 14oz",
+    "sku": "PLPLM001",
+    "category": "Plumbing",
+    "subcategory": "Plumber'S Putty",
+    "price": 6,
+    "description": "Traditional plumber's putty for sealing drain flanges and faucet bases.",
+    "stockLevel": 3
+  },
+  {
+    "name": "PTFE Thread Tape White",
+    "sku": "PLTFL001",
+    "category": "Plumbing",
+    "subcategory": "Teflon Tape",
+    "price": 2,
+    "description": "Standard white PTFE tape for sealing water pipe threads.",
+    "stockLevel": 86
+  },
+  {
+    "name": "Garden Spade Long Handle",
+    "sku": "GOHT000001",
+    "category": "Garden & Outdoor",
+    "subcategory": "Hand Tools",
+    "price": 38,
+    "description": "Heavy-duty garden spade with long handle for digging and edging with comfortable grip.",
+    "stockLevel": 98
+  },
+  {
+    "name": "Garden Hose 50-foot",
+    "sku": "GOHOS001",
+    "category": "Garden & Outdoor",
+    "subcategory": "Hoses",
+    "price": 32,
+    "description": "Heavy-duty garden hose with brass fittings and kink-resistant construction.",
+    "stockLevel": 78
+  },
+  {
+    "name": "Oscillating Sprinkler",
+    "sku": "GOSPR001",
+    "category": "Garden & Outdoor",
+    "subcategory": "Sprinklers",
+    "price": 20,
+    "description": "Adjustable oscillating sprinkler covering up to 3,000 square feet with even coverage.",
+    "stockLevel": 34
+  },
+  {
+    "name": "All-Purpose Fertilizer 50lb",
+    "sku": "GOFRT001",
+    "category": "Garden & Outdoor",
+    "subcategory": "Fertilizer",
+    "price": 25,
+    "description": "Balanced 10-10-10 fertilizer for general garden and lawn applications.",
+    "stockLevel": 44
+  },
+  {
+    "name": "Hardwood Mulch 2 Cu Ft",
+    "sku": "GOMUL001",
+    "category": "Garden & Outdoor",
+    "subcategory": "Mulch",
+    "price": 7,
+    "description": "Natural hardwood mulch for garden beds and landscaping applications.",
+    "stockLevel": 6
+  },
+  {
+    "name": "Ceramic Planter 12-inch",
+    "sku": "GOPLN001",
+    "category": "Garden & Outdoor",
+    "subcategory": "Planters",
+    "price": 32,
+    "description": "Decorative ceramic planter with drainage holes and matching saucer.",
+    "stockLevel": 100
+  },
+  {
+    "name": "Vegetable Seed Starter Kit",
+    "sku": "GOSEE001",
+    "category": "Garden & Outdoor",
+    "subcategory": "Seeds",
+    "price": 14,
+    "description": "Complete vegetable seed collection with growing instructions and tips.",
+    "stockLevel": 54
+  },
+  {
+    "name": "Potting Mix Premium 40lb",
+    "sku": "GOSOI001",
+    "category": "Garden & Outdoor",
+    "subcategory": "Soil",
+    "price": 10,
+    "description": "High-quality potting soil with perlite and peat for container gardening.",
+    "stockLevel": 14
+  },
+  {
+    "name": "Anvil Pruners Heavy Duty",
+    "sku": "GOPRN001",
+    "category": "Garden & Outdoor",
+    "subcategory": "Pruning Tools",
+    "price": 20,
+    "description": "Anvil-style pruners for cutting dead wood and tough branches with power.",
+    "stockLevel": 4
+  },
+  {
+    "name": "Solar Path Light Set",
+    "sku": "GOOTD001",
+    "category": "Garden & Outdoor",
+    "subcategory": "Outdoor Lighting",
+    "price": 35,
+    "description": "Solar-powered pathway lights with automatic dusk-to-dawn operation.",
+    "stockLevel": 1
+  },
+  {
+    "name": "Rolling Tool Chest 26-inch",
+    "sku": "SOTLB001",
+    "category": "Storage & Organization",
+    "subcategory": "Tool Boxes",
+    "price": 130,
+    "description": "Heavy-duty rolling tool chest with multiple drawers and ball-bearing slides.",
+    "stockLevel": 34
+  },
+  {
+    "name": "Steel Shelving 5-Tier",
+    "sku": "SOSH000001",
+    "category": "Storage & Organization",
+    "subcategory": "Shelving",
+    "price": 72,
+    "description": "Adjustable steel shelving unit holding up to 3,000 pounds with powder coating.",
+    "stockLevel": 21
+  },
+  {
+    "name": "Pegboard Panel 4x8",
+    "sku": "SOPB000006",
+    "category": "Storage & Organization",
+    "subcategory": "Pegboard",
+    "price": 40,
+    "description": "Large pegboard panel with holes for hanging tools and accessories.",
+    "stockLevel": 90
+  },
+  {
+    "name": "Clear Storage Bin 27-Quart",
+    "sku": "SOSB000011",
+    "category": "Storage & Organization",
+    "subcategory": "Storage Bins",
+    "price": 14,
+    "description": "Transparent storage bin with secure lid for easy identification of contents.",
+    "stockLevel": 2
+  },
+  {
+    "name": "Metal Storage Cabinet 72-inch",
+    "sku": "SOCA000016",
+    "category": "Storage & Organization",
+    "subcategory": "Cabinets",
+    "price": 185,
+    "description": "Tall metal cabinet with adjustable shelves and locking doors for security.",
+    "stockLevel": 53
+  },
+  {
+    "name": "Heavy Duty Workbench 6-foot",
+    "sku": "SOWB000021",
+    "category": "Storage & Organization",
+    "subcategory": "Workbenches",
+    "price": 325,
+    "description": "Solid wood workbench with steel legs and built-in vise for heavy work.",
+    "stockLevel": 1
+  },
+  {
+    "name": "Heavy Duty Wall Hook Set",
+    "sku": "SOHH000026",
+    "category": "Storage & Organization",
+    "subcategory": "Hooks & Hangers",
+    "price": 18,
+    "description": "Steel wall hooks for hanging tools, bikes, and heavy equipment.",
+    "stockLevel": 54
+  },
+  {
+    "name": "Rolling Drawer Cart",
+    "sku": "SOPLS001",
+    "category": "Storage & Organization",
+    "subcategory": "Plastic Drawers",
+    "price": 55,
+    "description": "Mobile cart with clear plastic drawers for organizing small parts and tools.",
+    "stockLevel": 10
+  },
+  {
+    "name": "Ceiling Storage Rack 4x8",
+    "sku": "SOOVR001",
+    "category": "Storage & Organization",
+    "subcategory": "Overhead Storage",
+    "price": 100,
+    "description": "Heavy-duty overhead rack for seasonal items and rarely used equipment.",
+    "stockLevel": 4
+  },
+  {
+    "name": "Metal Locker 2-Door",
+    "sku": "SOLCK001",
+    "category": "Storage & Organization",
+    "subcategory": "Locker Systems",
+    "price": 225,
+    "description": "Ventilated metal locker with individual compartments and key locks.",
+    "stockLevel": 48
+  }
+]

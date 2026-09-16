@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LegacyErp.Adapter/LegacyErp.Adapter.csproj" />
+    <Project Path="src/LegacyErp.Contracts/LegacyErp.Contracts.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LegacyErp.Tests/LegacyErp.Tests.csproj" />
+  </Folder>
+</Solution>
