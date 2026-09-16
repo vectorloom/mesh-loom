@@ -1,4 +1,4 @@
-﻿services:
+services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: mesh-loom-sqlserver
@@ -10,6 +10,29 @@
       - "1433:1433"
     volumes:
       - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # One-shot job: creates InventoryDb/ShippingDb and each service's own least-privilege SQL
+  # login (never sa), per docs/coding-standards.md ("Database per service, for real"). Exits
+  # after running infra/sql-init/init-databases.sql; inventory-api/shipping-api wait for it
+  # to complete successfully before starting.
+  sql-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: mesh-loom-sql-init
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
+    volumes:
+      - ./sql-init:/sql-init:ro
+    entrypoint: ["/bin/bash", "-c", "/opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa -P \"$$MSSQL_SA_PASSWORD\" -i /sql-init/init-databases.sql"]
+    restart: "no"
 
   servicebus-emulator-db:
     image: mcr.microsoft.com/azure-sql-edge:latest
@@ -71,6 +94,107 @@
     ports:
       - "18888:18888"
       - "18889:18889"
+
+  # --- Enterprise Systems layer (Milestone 1) ---
+  # Every service below builds with the repo root as context (see
+  # docs/coding-standards.md, "Docker build context") since each Dockerfile reaches
+  # outside its own services/<name> folder for Directory.Build.props/Directory.Packages.props
+  # (and, for inventory-api, /seed-data).
+
+  inventory-api:
+    build:
+      context: ..
+      dockerfile: services/inventory-api/Dockerfile
+    container_name: mesh-loom-inventory-api
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      seq:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+    ports:
+      - "5101:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  shipping-api:
+    build:
+      context: ..
+      dockerfile: services/shipping-api/Dockerfile
+    container_name: mesh-loom-shipping-api
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      seq:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+    ports:
+      - "5102:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  legacy-erp-adapter:
+    build:
+      context: ..
+      dockerfile: services/legacy-erp-adapter/Dockerfile
+    container_name: mesh-loom-legacy-erp-adapter
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+    ports:
+      - "5103:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  fake-payment-gateway:
+    build:
+      context: ..
+      dockerfile: services/fake-payment-gateway/Dockerfile
+    container_name: mesh-loom-fake-payment-gateway
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+    ports:
+      - "5104:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  fake-shipping-carrier:
+    build:
+      context: ..
+      dockerfile: services/fake-shipping-carrier/Dockerfile
+    container_name: mesh-loom-fake-shipping-carrier
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+    ports:
+      - "5105:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
 volumes:
   sqlserver-data:

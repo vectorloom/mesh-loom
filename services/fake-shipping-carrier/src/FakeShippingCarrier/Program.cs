@@ -1,0 +1,66 @@
+using Asp.Versioning;
+using FakeShippingCarrier;
+using FluentValidation;
+using Serilog;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseSerilog((context, services, configuration) => configuration
+    .ReadFrom.Configuration(context.Configuration)
+    .ReadFrom.Services(services)
+    .Enrich.FromLogContext()
+    .Enrich.WithProperty("Service", "FakeShippingCarrier")
+    .WriteTo.Console()
+    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+
+builder.Services.AddProblemDetails();
+builder.Services.AddSingleton<CarrierShipmentService>();
+builder.Services.AddValidatorsFromAssemblyContaining<CreateCarrierShipmentRequestValidator>();
+
+// Single hand-registered "v1" Swagger doc below -- no per-version auto-discovery
+// needed, so the ApiExplorer integration package is skipped (AV0021).
+builder.Services.AddApiVersioning(options =>
+{
+    options.DefaultApiVersion = new ApiVersion(1, 0);
+    options.AssumeDefaultVersionWhenUnspecified = true;
+    options.ReportApiVersions = true;
+});
+
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo { Title = "FakeShippingCarrier", Version = "v1" });
+});
+
+builder.Services.AddHealthChecks();
+
+var app = builder.Build();
+
+app.UseExceptionHandler(exceptionHandlerApp =>
+{
+    exceptionHandlerApp.Run(async httpContext =>
+    {
+        await Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "An unexpected error occurred.")
+            .ExecuteAsync(httpContext);
+    });
+});
+
+app.UseSwagger();
+app.UseSwaggerUI(options => options.SwaggerEndpoint("/swagger/v1/swagger.json", "FakeShippingCarrier v1"));
+
+app.UseHttpsRedirection();
+
+app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => true });
+
+var apiVersionSet = app.NewApiVersionSet()
+    .HasApiVersion(new ApiVersion(1, 0))
+    .ReportApiVersions()
+    .Build();
+
+var v1 = app.MapGroup("/v{version:apiVersion}").WithApiVersionSet(apiVersionSet);
+v1.MapCarrierShipmentEndpoints();
+
+app.Run();
+
+public partial class Program;

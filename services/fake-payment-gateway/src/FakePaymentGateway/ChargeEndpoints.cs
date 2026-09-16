@@ -1,0 +1,77 @@
+using FakePaymentGateway.Contracts;
+using FluentValidation;
+
+namespace FakePaymentGateway;
+
+public static class ChargeEndpoints
+{
+    private const string IdempotencyKeyHeader = "Idempotency-Key";
+
+    public static RouteGroupBuilder MapChargeEndpoints(this RouteGroupBuilder group)
+    {
+        group.MapPost("/charges", async (
+            ChargeRequest request,
+            HttpRequest httpRequest,
+            IValidator<ChargeRequest> validator,
+            PaymentGatewayService gateway,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryGetIdempotencyKey(httpRequest, out var idempotencyKey, out var missingKeyProblem))
+            {
+                return missingKeyProblem;
+            }
+
+            var validation = await validator.ValidateAsync(request, cancellationToken);
+            if (!validation.IsValid)
+            {
+                return Results.ValidationProblem(validation.ToDictionary());
+            }
+
+            var result = gateway.Charge(idempotencyKey, request);
+            return Results.Ok(result);
+        })
+        .WithName("CreateCharge")
+        .WithSummary("Charge a card. Idempotent via the Idempotency-Key header, like Stripe.")
+        .Produces<ChargeResult>();
+
+        group.MapPost("/charges/{id:guid}/refund", (
+            Guid id,
+            RefundRequest? request,
+            HttpRequest httpRequest,
+            PaymentGatewayService gateway) =>
+        {
+            if (!TryGetIdempotencyKey(httpRequest, out var idempotencyKey, out var missingKeyProblem))
+            {
+                return missingKeyProblem;
+            }
+
+            var result = gateway.Refund(id, idempotencyKey, request ?? new RefundRequest());
+            return result is null
+                ? Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Charge not found.")
+                : Results.Ok(result);
+        })
+        .WithName("RefundCharge")
+        .WithSummary("Refund a charge. Idempotent via the Idempotency-Key header.")
+        .Produces<RefundResult>()
+        .ProducesProblem(StatusCodes.Status404NotFound);
+
+        return group;
+    }
+
+    private static bool TryGetIdempotencyKey(HttpRequest request, out string idempotencyKey, out IResult problem)
+    {
+        if (request.Headers.TryGetValue(IdempotencyKeyHeader, out var values) && !string.IsNullOrWhiteSpace(values.FirstOrDefault()))
+        {
+            idempotencyKey = values.First()!;
+            problem = Results.Empty;
+            return true;
+        }
+
+        idempotencyKey = string.Empty;
+        problem = Results.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Missing Idempotency-Key header.",
+            detail: $"The '{IdempotencyKeyHeader}' header is required so retried requests are handled idempotently.");
+        return false;
+    }
+}

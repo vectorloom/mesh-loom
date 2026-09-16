@@ -1,41 +1,86 @@
+using Asp.Versioning;
+using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+using Serilog;
+using Shipping.Api.Shipments;
+using Shipping.Infrastructure;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+builder.Host.UseSerilog((context, services, configuration) => configuration
+    .ReadFrom.Configuration(context.Configuration)
+    .ReadFrom.Services(services)
+    .Enrich.FromLogContext()
+    .Enrich.WithProperty("Service", "Shipping.Api")
+    .WriteTo.Console()
+    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+
+builder.Services.AddProblemDetails();
+
+builder.Services.AddDbContext<ShippingDbContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("ShippingDb")));
+
+builder.Services.AddScoped<ShipmentService>();
+builder.Services.AddValidatorsFromAssemblyContaining<CreateShipmentRequestValidator>();
+
+// Single hand-registered "v1" Swagger doc below -- no per-version auto-discovery
+// needed, so the ApiExplorer integration package is skipped (AV0021).
+builder.Services.AddApiVersioning(options =>
+{
+    options.DefaultApiVersion = new ApiVersion(1, 0);
+    options.AssumeDefaultVersionWhenUnspecified = true;
+    options.ReportApiVersions = true;
+});
+
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo { Title = "Shipping.Api", Version = "v1" });
+});
+
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<ShippingDbContext>(name: "sql-server", tags: ["ready"]);
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
+app.UseExceptionHandler(exceptionHandlerApp =>
 {
-    app.MapOpenApi();
-}
+    exceptionHandlerApp.Run(async httpContext =>
+    {
+        await Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "An unexpected error occurred.")
+            .ExecuteAsync(httpContext);
+    });
+});
+
+app.UseSwagger();
+app.UseSwaggerUI(options => options.SwaggerEndpoint("/swagger/v1/swagger.json", "Shipping.Api v1"));
 
 app.UseHttpsRedirection();
 
-var summaries = new[]
+app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
 {
-    "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching"
-};
+    Predicate = _ => false,
+});
+app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+});
 
-app.MapGet("/weatherforecast", () =>
+var apiVersionSet = app.NewApiVersionSet()
+    .HasApiVersion(new ApiVersion(1, 0))
+    .ReportApiVersions()
+    .Build();
+
+var v1 = app.MapGroup("/v{version:apiVersion}").WithApiVersionSet(apiVersionSet);
+v1.MapShipmentEndpoints();
+
+if (app.Environment.IsDevelopment())
 {
-    var forecast =  Enumerable.Range(1, 5).Select(index =>
-        new WeatherForecast
-        (
-            DateOnly.FromDateTime(DateTime.Now.AddDays(index)),
-            Random.Shared.Next(-20, 55),
-            summaries[Random.Shared.Next(summaries.Length)]
-        ))
-        .ToArray();
-    return forecast;
-})
-.WithName("GetWeatherForecast");
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<ShippingDbContext>();
+    await db.Database.MigrateAsync();
+}
 
 app.Run();
 
-record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
-{
-    public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
-}
+public partial class Program;
