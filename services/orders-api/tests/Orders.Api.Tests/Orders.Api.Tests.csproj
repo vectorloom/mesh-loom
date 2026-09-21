@@ -8,10 +8,43 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Hosts the in-test webhook receiver (TestWebhookReceiver) that verifies Event Grid
+         delivery; a plain Sdk="Microsoft.NET.Sdk" project needs this to run a Kestrel
+         WebApplication itself. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Azure.Messaging.EventGrid" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" />
     <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Testcontainers" />
+    <PackageReference Include="Testcontainers.MsSql" />
+    <PackageReference Include="Testcontainers.ServiceBus" />
+    <!-- Overrides Testcontainers' own SSH.NET pin (see Directory.Packages.props) — a known
+         high-severity advisory in the version Testcontainers depends on, unused here since
+         we never tunnel to a remote Docker host. -->
+    <PackageReference Include="SSH.NET" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Orders.Api\Orders.Api.csproj" />
+    <ProjectReference Include="..\..\src\Orders.Contracts\Orders.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Orders.Domain\Orders.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Orders.Infrastructure\Orders.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Reuses the real Service Bus emulator config (same queues docker-compose provisions)
+         instead of duplicating it, so the test topology matches production exactly. -->
+    <Content Include="..\..\..\..\infra\servicebus-config\Config.json" Link="servicebus-config\Config.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <ItemGroup>

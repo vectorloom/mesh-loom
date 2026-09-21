@@ -6,4 +6,11 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Core MassTransit only (ISendEndpointProvider). The Azure Service Bus transport package
+         is a hosting concern for whichever service actually configures the bus (Orders.Api), not
+         this shared abstraction. -->
+    <PackageReference Include="MassTransit" />
+  </ItemGroup>
+
 </Project>

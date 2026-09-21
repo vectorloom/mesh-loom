@@ -1,16 +1,47 @@
-﻿{
+{
   "UserConfig": {
     "Namespaces": [
       {
-        "Name": "default",
+        "Name": "sbemulatorns",
         "Queues": [
-          { "Name": "payment-queue" },
-          { "Name": "inventory-queue" },
-          { "Name": "shipping-queue" },
-          { "Name": "order-placed-trigger" }
+          {
+            "Name": "payment-queue",
+            "Properties": {
+              "MaxDeliveryCount": 5,
+              "DefaultMessageTimeToLive": "PT55M",
+              "LockDuration": "PT1M"
+            }
+          },
+          {
+            "Name": "inventory-queue",
+            "Properties": {
+              "MaxDeliveryCount": 5,
+              "DefaultMessageTimeToLive": "PT55M",
+              "LockDuration": "PT1M"
+            }
+          },
+          {
+            "Name": "shipping-queue",
+            "Properties": {
+              "MaxDeliveryCount": 5,
+              "DefaultMessageTimeToLive": "PT55M",
+              "LockDuration": "PT1M"
+            }
+          },
+          {
+            "Name": "order-placed-trigger",
+            "Properties": {
+              "MaxDeliveryCount": 5,
+              "DefaultMessageTimeToLive": "PT55M",
+              "LockDuration": "PT1M"
+            }
+          }
         ],
         "Topics": []
       }
-    ]
+    ],
+    "Logging": {
+      "Type": "File"
+    }
   }
 }

@@ -1,0 +1,54 @@
+using MassTransit;
+using Microsoft.EntityFrameworkCore;
+using Orders.Domain;
+using Orders.Infrastructure.Outbox;
+
+namespace Orders.Infrastructure;
+
+/// <summary>
+/// Owns two independent outbox mechanisms in the same database, one per transport leg the
+/// OrderPlaced event actually delivers to (docs/architecture.md section 2, "one real design
+/// consequence"): MassTransit's own EF Core outbox tables (InboxState/OutboxMessage/OutboxState,
+/// added below) for the Service Bus leg, and the hand-rolled EventGridOutboxMessages table for
+/// the Event Grid leg. Both are written in the same SaveChangesAsync call that persists the
+/// Order itself -- see Orders.Api's CreateOrderCommandHandler.
+/// </summary>
+public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbContext(options)
+{
+    public DbSet<Order> Orders => Set<Order>();
+
+    public DbSet<EventGridOutboxMessage> EventGridOutboxMessages => Set<EventGridOutboxMessage>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Order>(order =>
+        {
+            order.HasKey(o => o.Id);
+            order.Property(o => o.CustomerId).HasMaxLength(200).IsRequired();
+            order.Property(o => o.TotalAmount).HasColumnType("decimal(18,2)");
+            order.Property(o => o.RowVersion).IsRowVersion();
+            order.HasMany(o => o.Lines)
+                .WithOne()
+                .HasForeignKey(l => l.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OrderLineItem>(line =>
+        {
+            line.HasKey(l => l.Id);
+            line.Property(l => l.UnitPrice).HasColumnType("decimal(18,2)");
+        });
+
+        modelBuilder.Entity<EventGridOutboxMessage>(message =>
+        {
+            message.HasKey(m => m.EventId);
+            message.Property(m => m.EventType).HasMaxLength(200).IsRequired();
+            message.Property(m => m.PayloadJson).IsRequired();
+            message.HasIndex(m => m.DispatchedAtUtc);
+        });
+
+        modelBuilder.AddInboxStateEntity();
+        modelBuilder.AddOutboxMessageEntity();
+        modelBuilder.AddOutboxStateEntity();
+    }
+}

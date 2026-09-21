@@ -54,12 +54,23 @@ services:
       SQL_USERNAME: sa
       SQL_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
       ACCEPT_EULA: "Y"
+      # Management-plane port for ServiceBusAdministrationClient (MassTransit needs this to verify
+      # the queues Config.json pre-creates — see
+      # services/orders-api/src/Orders.Api/ServiceBus/ServiceBusEmulatorSupport.cs). 5300
+      # is the emulator's documented default; declared explicitly rather than relying on the image
+      # default. The previous "9090:9090" mapping here was a stale placeholder that pointed at
+      # nothing the container actually listens on.
+      EMULATOR_HTTP_PORT: "5300"
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
     ports:
       - "5672:5672"
-      - "9090:9090"
+      - "5300:5300"
     volumes:
       - ./servicebus-config:/ServiceBus/Config
+    # No docker-compose healthcheck: this image ships no shell and no curl/wget (verified via
+    # `docker export` — nothing under bin/), so a CMD-SHELL or CMD probe isn't possible here.
+    # orders-api depends on "service_started" instead, same as eventgridemulator/seq below.
 
   eventgridemulator:
     image: workleap/eventgridemulator:latest
@@ -195,6 +206,37 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+
+  # --- Integration layer (Milestone 2) ---
+  orders-api:
+    build:
+      context: ..
+      dockerfile: services/orders-api/Dockerfile
+    container_name: mesh-loom-orders-api
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      seq:
+        condition: service_started
+      servicebus-emulator:
+        condition: service_started
+      eventgridemulator:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+      ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      EventGrid__Endpoint: "http://eventgridemulator:6500/order-events/api/events"
+      EventGrid__AccessKey: "local-dev-key"
+    ports:
+      - "5106:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
 volumes:
   sqlserver-data:

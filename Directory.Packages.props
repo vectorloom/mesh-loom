@@ -11,16 +11,26 @@
          Testcontainers (see their .csproj files), which overrides the version normally. -->
     <PackageVersion Include="SSH.NET" Version="2026.0.0" />
     <PackageVersion Include="Asp.Versioning.Http" Version="10.2.3" />
-    <PackageVersion Include="Azure.Messaging.EventGrid" Version="4.33.0" />
-    <PackageVersion Include="Azure.Messaging.ServiceBus" Version="7.18.3" />
+    <!-- 4.33.0 never existed on nuget.org (a stale placeholder from Milestone 0, unused until
+         this milestone). 5.0.0 is the latest real release. -->
+    <PackageVersion Include="Azure.Messaging.EventGrid" Version="5.0.0" />
+    <!-- 7.20.1+ required: the Azure Service Bus emulator's ServiceBusAdministrationClient support
+         (used by MassTransit's Host(uri, client, adminClient) overload — see
+         Orders.Api/ServiceBus/ServiceBusBusConfigurator.cs) needs this SDK version or newer. -->
+    <PackageVersion Include="Azure.Messaging.ServiceBus" Version="7.20.2" />
     <PackageVersion Include="Azure.Monitor.OpenTelemetry.Exporter" Version="1.7.0" />
     <PackageVersion Include="coverlet.collector" Version="6.0.4" />
     <PackageVersion Include="FluentValidation" Version="11.11.0" />
     <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
-    <PackageVersion Include="MassTransit" Version="8.3.1" />
-    <PackageVersion Include="MassTransit.Azure.ServiceBus" Version="8.3.1" />
-    <PackageVersion Include="MassTransit.EntityFrameworkCore" Version="8.3.1" />
+    <!-- Kept in lockstep: these three ship together and must match exactly. -->
+    <PackageVersion Include="MassTransit" Version="8.5.10" />
+    <!-- Correct package id is MassTransit.Azure.ServiceBus.Core; "MassTransit.Azure.ServiceBus"
+         (the Milestone 0 placeholder) does not exist on nuget.org. -->
+    <PackageVersion Include="MassTransit.Azure.ServiceBus.Core" Version="8.5.10" />
+    <PackageVersion Include="MassTransit.EntityFrameworkCore" Version="8.5.10" />
     <PackageVersion Include="MediatR" Version="12.4.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.12" />
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.12" />
     <PackageVersion Include="Microsoft.Azure.Functions.Worker" Version="2.52.0" />
@@ -50,9 +60,12 @@
     <PackageVersion Include="Serilog.Sinks.Console" Version="6.0.0" />
     <PackageVersion Include="Serilog.Sinks.Seq" Version="9.0.0" />
     <PackageVersion Include="Swashbuckle.AspNetCore" Version="7.2.0" />
-    <PackageVersion Include="Testcontainers" Version="4.1.0" />
-    <PackageVersion Include="Testcontainers.MsSql" Version="4.1.0" />
-    <PackageVersion Include="Testcontainers.ServiceBus" Version="4.1.0" />
+    <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
+    <!-- 4.15.0+ required: ServiceBusContainer.GetHttpConnectionString() (the emulator's admin-plane
+         port, 5300) was added after 4.1.0 — needed by the same admin-client wiring as above. -->
+    <PackageVersion Include="Testcontainers" Version="4.15.0" />
+    <PackageVersion Include="Testcontainers.MsSql" Version="4.15.0" />
+    <PackageVersion Include="Testcontainers.ServiceBus" Version="4.15.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>

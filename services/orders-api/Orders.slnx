@@ -9,4 +9,5 @@
     <Project Path="tests/Orders.Api.Tests/Orders.Api.Tests.csproj" />
     <Project Path="tests/Orders.Domain.Tests/Orders.Domain.Tests.csproj" />
   </Folder>
+  <Project Path="../shared-building-blocks/src/Integration.EventBus/Integration.EventBus.csproj" />
 </Solution>

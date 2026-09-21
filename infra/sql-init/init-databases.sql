@@ -21,6 +21,12 @@ BEGIN
 END;
 GO
 
+IF DB_ID('OrdersDb') IS NULL
+BEGIN
+    CREATE DATABASE OrdersDb;
+END;
+GO
+
 IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = 'inventory_svc')
 BEGIN
     CREATE LOGIN inventory_svc WITH PASSWORD = 'Inv3ntory!Local', CHECK_POLICY = OFF;
@@ -30,6 +36,12 @@ GO
 IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = 'shipping_svc')
 BEGIN
     CREATE LOGIN shipping_svc WITH PASSWORD = 'Sh1pping!Local', CHECK_POLICY = OFF;
+END;
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = 'orders_svc')
+BEGIN
+    CREATE LOGIN orders_svc WITH PASSWORD = 'Ord3rs!Local', CHECK_POLICY = OFF;
 END;
 GO
 
@@ -50,5 +62,15 @@ IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = 'shipping_svc'
 BEGIN
     CREATE USER shipping_svc FOR LOGIN shipping_svc;
     ALTER ROLE db_owner ADD MEMBER shipping_svc;
+END;
+GO
+
+USE OrdersDb;
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = 'orders_svc')
+BEGIN
+    CREATE USER orders_svc FOR LOGIN orders_svc;
+    ALTER ROLE db_owner ADD MEMBER orders_svc;
 END;
 GO

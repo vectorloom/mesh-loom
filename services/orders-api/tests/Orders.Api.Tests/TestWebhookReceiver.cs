@@ -1,0 +1,95 @@
+using System.Collections.Concurrent;
+using Azure.Messaging;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+
+namespace Orders.Api.Tests;
+
+/// <summary>
+/// A tiny in-process Kestrel listener standing in for the analytics-sink container in
+/// docker-compose, so tests can assert exactly what the Event Grid emulator pushed instead of
+/// grepping a container's log output. Reached from the emulator container via
+/// host.docker.internal, the same Docker Desktop host-bridge hostname
+/// infra/eventgrid-config/appsettings.json's push subscriptions already rely on.
+/// </summary>
+public sealed class TestWebhookReceiver : IAsyncDisposable
+{
+    private readonly WebApplication _app;
+    private readonly ConcurrentBag<CloudEvent> _received = [];
+
+    private TestWebhookReceiver(WebApplication app)
+    {
+        _app = app;
+    }
+
+    public int Port { get; private set; }
+
+    public static async Task<TestWebhookReceiver> StartAsync()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://0.0.0.0:0");
+        builder.Logging.ClearProviders();
+
+        var app = builder.Build();
+        var receiver = new TestWebhookReceiver(app);
+
+        app.MapPost("/eventgrid-webhook", async context =>
+        {
+            var body = await BinaryData.FromStreamAsync(context.Request.Body);
+            foreach (var cloudEvent in CloudEvent.ParseMany(body, skipValidation: true))
+            {
+                receiver._received.Add(cloudEvent);
+            }
+
+            context.Response.StatusCode = StatusCodes.Status200OK;
+        });
+
+        await app.StartAsync();
+
+        receiver.Port = new Uri(app.Urls.First()).Port;
+
+        return receiver;
+    }
+
+    /// <summary>Waits for a CloudEvent whose JSON data payload has an "OrderId" property
+    /// matching <paramref name="orderId"/> -- tests know the OrderId from OrderResponse, not the
+    /// internal EventId the outbox dispatcher assigns.</summary>
+    public async Task<CloudEvent?> WaitForOrderEventAsync(Guid orderId, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            var match = _received.FirstOrDefault(e => MatchesOrderId(e, orderId));
+            if (match is not null)
+            {
+                return match;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+        }
+
+        return null;
+    }
+
+    public int CountReceivedForOrder(Guid orderId) => _received.Count(e => MatchesOrderId(e, orderId));
+
+    private static bool MatchesOrderId(CloudEvent cloudEvent, Guid orderId)
+    {
+        if (cloudEvent.Data is null)
+        {
+            return false;
+        }
+
+        using var doc = System.Text.Json.JsonDocument.Parse(cloudEvent.Data);
+        return doc.RootElement.TryGetProperty("OrderId", out var orderIdProperty)
+            && orderIdProperty.GetGuid() == orderId;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+    }
+}
