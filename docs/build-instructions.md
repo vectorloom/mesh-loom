@@ -628,7 +628,25 @@ done until its unit and integration tests pass.
 Implement the four worker services, each in its own existing solution
 from Milestone 0, each a BackgroundService, each adding project
 references per docs/coding-standards.md rather than hand-rolling request/
-response types for the services they call:
+response types for the services they call.
+
+**Confirmed in a Milestone 3 probe (see docs/architecture.md section 2a):
+receive endpoints against the Service Bus emulator need no workaround.**
+Reuse the shared `ServiceBusEmulatorSupport` helper Orders.Api already
+uses for Workers.Payment's `Host(...)` configuration — MassTransit's
+normal receive-endpoint topology verification works against the emulator
+as-is (tested both with default topology verification and with
+`ConfigureConsumeTopology = false`; both passed identically, so don't
+bother setting that flag). The one real requirement: the queue a consumer
+binds to must already exist in `Config.json` (Milestone 0) — nothing can
+be auto-provisioned at runtime, since `ServiceBusAdministrationClient`
+still doesn't get real answers back from the emulator (confirmed: port
+5300 returns the same generic Atom feed for every path, management calls
+included) — MassTransit just tolerates that when the queue already
+exists. Also carry over the lowered entity-TTL default
+(`LowerEntityDefaultsForEmulator`) the same helper already applies.
+Turn the verification into a real `tests/Workers.Payment.Tests` case
+rather than a one-off manual check, per docs/coding-standards.md.
 
 - Workers.Payment (services/workers-payment): references
   Integration.EventBus and FakePaymentGateway.Contracts. Consumes
@@ -908,7 +926,15 @@ that an unauthenticated internal call is rejected).
    receiving API (Idempotency-Key/OrderId) rather than with a separate
    consumer-side dedup store, why EF migrations run at startup in this
    sample vs. how a real deployment would run them as a separate step, and
-   why Durable Functions was chosen for orchestration over Elsa Workflows.
+   why Durable Functions was chosen for orchestration over Elsa Workflows,
+   and the Service Bus emulator's actual constraints confirmed by testing:
+   no real management/administration API on any port (`ServiceBusAdministrationClient`
+   calls never get real answers back, even correctly configured), so every
+   queue a consumer binds to must be pre-declared in `Config.json` — but
+   MassTransit's send and receive paths both work against it unmodified
+   once queues exist and entity-TTL defaults are lowered under the
+   emulator's 1-hour ceiling, via the custom-clients `Host(...)` overload
+   in `ServiceBusEmulatorSupport` — see docs/architecture.md section 2a.
 
 4. Write a top-level README.md (if not already thorough from Milestone 0)
    that a .NET architect could read in 5 minutes to understand: what this
@@ -925,7 +951,11 @@ Commit and push everything to GitHub.
 ## Notes for you (not for Claude Code)
 
 - I picked .NET 10 as requested. Confirm your Claude Code environment has the .NET 10 SDK installed before Milestone 0 — if not, that's a one-line ask to Claude Code too ("install the .NET 10 SDK first").
-- The Service Bus emulator + its SQL Edge companion container is the fiddliest infra piece here — if Claude Code struggles with the exact docker-compose incantation, Microsoft's own emulator quickstart doc has the reference compose file to copy from.
+- The Service Bus emulator + its SQL Edge companion container is the fiddliest infra piece here — if Claude Code struggles with the exact docker-compose incantation, Microsoft's own emulator quickstart doc has the reference compose file to copy from. **Two concrete failure modes hit in practice, worth watching for if a milestone ever needs to touch this again:**
+
+  **Failure mode 1 — SQL credentials:** Claude Code initially wired the emulator's environment block with `SQL_USERNAME`/`SQL_PASSWORD`, which aren't real emulator env vars — the emulator only ever authenticates to its SQL Edge companion as `sa`, via `SQL_SERVER` (the companion container's service name, e.g. `servicebus-emulator-db`) and `MSSQL_SA_PASSWORD` (matching the value set on the SQL Edge container itself), alongside `ACCEPT_EULA=Y`. With the wrong var names, the emulator's SQL health check fails repeatedly with `Login failed for user 'sa'` (error 18456) against a companion container that's otherwise perfectly reachable, then the emulator logs "Unrecoverable action: SQL Health Check failed" and exits (`139`) — and anything waiting on MassTransit's `IBusControl` to report the bus started (e.g. a readiness health check, or an integration test) hangs indefinitely rather than failing fast, since it's waiting on a broker that never came up. A second, distinct cause of that same kind of hang turned up later: a misplaced `Config.json` mount, meaning the emulator wasn't reading the queue definitions Claude Code thought it was. If this symptom (bus never starts, nothing times out) recurs, check both: the emulator's env var names against Microsoft's reference compose file, and that `Config.json` is actually mounted where the emulator expects it.
+
+  **Failure mode 2 (investigated, resolved) — Service Bus emulator has no real management API, but it doesn't matter.** Confirmed by direct probe: `ServiceBusAdministrationClient` calls against the emulator, on any port, never get real answers back — port 5300 returns the same generic Atom "Publicly Listed Services" feed regardless of path or how the client is configured. An earlier theory that a correctly-configured `ServiceBusAdministrationClient` (via MassTransit's custom-clients `Host(uri, ServiceBusClient, ServiceBusAdministrationClient)` overload) would reach a working management plane on port 5300 was tested and disproven. What *is* confirmed working: MassTransit's send and receive paths both function normally against the emulator — including normal receive-endpoint topology verification, no workaround needed — as long as every queue a consumer binds to already exists in `Config.json` (nothing can be auto-provisioned, since the admin client never gets a usable answer) and MassTransit's entity-TTL defaults are lowered below the emulator's 1-hour ceiling. Both live in the shared `ServiceBusEmulatorSupport` helper. See docs/architecture.md section 2a for the full investigation.
 - The Event Grid emulator (`workleap/eventgridemulator`) is a small, unofficial, community-maintained project (~20 stars at last check) — worth a quick look at its GitHub repo before Milestone 0 to confirm it's still active and the image tag/config format hasn't changed since these instructions were written. If it ever becomes unmaintained or breaks, the documented fallback is the original workaround (Service Bus topic standing in for Event Grid's fan-out locally, swapped for real Event Grid only in an Azure deployment) — worth keeping that alternative in mind, or in the ADR, even though the emulator is the better choice today.
 - This layout is noticeably heavier than a minimal sample: 13 solutions and ~35 projects by the end, vs. what could have been a dozen projects in one solution. That's the direct cost of "match real world as close as possible" plus splitting Domain from Contracts everywhere — it's genuinely what a real enterprise .NET microservices repo looks like, at the price of more up-front scaffolding and more "which solution do I open" friction day to day. `build-all.sh` and the per-service Dockerfiles are what keep the whole thing buildable/runnable as a system despite the sprawl.
 - Nothing here provisions real Azure resources — that was intentionally deferred as a "Phase 2" in the architecture doc, since you chose local-first. Say the word if you want a Milestone 8 added later for Bicep + a real Azure deployment — that would be a further step toward "matches real world," and worth doing once the local build is solid.

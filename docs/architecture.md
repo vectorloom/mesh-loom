@@ -1,67 +1,180 @@
 ﻿# Sample Application Architecture — Layered API/Event-Driven Reference
 
-This repository models an order-processing system built with a layered architecture: Experience -> Integration -> Processing -> Enterprise Systems, with cross-cutting observability and governance across all layers.
+**Audience:** .NET developers & architects
+**Scenario:** Order processing / e-commerce — customer places an order; it's validated, paid, has inventory reserved, and shipped, with every step visible as it moves through the layers.
+**Stack:** ASP.NET Core MVC + Vue.js 3 + Bootstrap 5 (frontend), ASP.NET Core Web APIs (backend), Azure Service Bus + Azure Event Grid (messaging), Azure Durable Functions (orchestration), Docker Compose (local-first dev).
 
-## 1. Layer map
+---
 
-- Experience: Storefront.Web
-- Integration: Orders.Api, Service Bus, Event Grid
-- Processing: workers and the Durable Functions orchestrator
-- Enterprise Systems: Inventory.Api, Shipping.Api, LegacyErp.Adapter, FakePaymentGateway, FakeShippingCarrier
-- Observability & Governance: Seq, Aspire Dashboard, health checks, structured logging, policies, and traceable event flow
+## 1. Layer-by-layer mapping
 
-## 2. Design principles
+### Experience Layer
+| Diagram item | Implementation |
+|---|---|
+| Web application | `Storefront.Web` — ASP.NET Core MVC app, Razor views hosting Vue 3 components (product list, cart, checkout, order status page), styled with Bootstrap 5 |
+| Partner interfaces | A small set of endpoints on the Orders API secured with client-credentials OAuth (represents B2B partners submitting orders programmatically) — no separate app needed to keep scope sane |
+| Mobile applications | Out of scope for the build, but called out in docs: it would consume the same Orders API, nothing to demo differently |
 
-- One .NET solution per deployable service.
-- Domain and contracts are intentionally separated. Domain models stay private to the owning service; contracts are reusable across service boundaries when needed.
-- Shared common code lives under the BuildingBlocks solution rather than in a data-owning service.
-- Local infrastructure runs in Docker so the services can be developed and tested in isolation without a cloud dependency.
+### Integration Layer
+| Diagram item | Implementation |
+|---|---|
+| APIs | `Orders.Api` — ASP.NET Core Web API, MediatR for CQRS-lite command/query separation, FluentValidation pipeline behaviors |
+| Event ingestion | Azure Event Grid — fan-out of coarse-grained domain events (`OrderPlaced`, `OrderCancelled`) to multiple independent subscribers (notifications, analytics); real Event Grid both locally (via the [wl-eventgrid-emulator](https://github.com/workleap/wl-eventgrid-emulator) community emulator) and in Azure, see section 2 |
+| Message routing | Azure Service Bus topics/subscriptions — reliable, ordered routing of *work* (commands) to specific processors: `PaymentQueue`, `InventoryQueue`, `ShippingQueue` |
+| Transformation | A small adapter/consumer that maps the internal `Order` model to the format the "legacy" ERP expects (anti-corruption layer pattern) |
+| Workflow orchestration | Azure Durable Functions implementing the **Order Fulfillment Saga**: Reserve Inventory → Charge Payment → Arrange Shipping → Complete Order, with compensation (release inventory on payment failure, refund on shipping failure) |
 
-## 3. Local messaging topology
+**Why both Event Grid and Service Bus:** this is deliberate, not redundant — it demonstrates two different integration needs the diagram calls out separately. Event Grid shows lightweight pub/sub fan-out for *notifying* the rest of the system something happened; Service Bus shows durable, ordered queues for *doing* the work that must not be lost. Having both also directly illustrates the diagram's design principle ("each layer evolves independently") since a subscriber can be added to Event Grid without touching the Service Bus work queues at all.
 
-The local infrastructure uses:
+### Processing Layer
+| Diagram item | Implementation |
+|---|---|
+| Background workers | .NET `Worker Service` processes: `PaymentWorker`, `InventoryWorker`, `ShippingWorker`, `NotificationWorker` — each owns one Service Bus queue/subscription |
+| Business rules | A small rules component (NRules, open source) — e.g. "orders over $1000 from a first-time customer are flagged for manual review" |
+| Validation | FluentValidation, wired in as a MediatR pipeline behavior in `Orders.Api` |
+| Asynchronous operations | MassTransit (open source) on top of Azure Service Bus — gives consumer abstraction, retry policies, and the transactional outbox pattern for reliable publishing |
 
-- SQL Server for transactional data.
-- Service Bus emulator for durable work queues such as payment, inventory, shipping, and the order-placed trigger.
-- Event Grid emulator for fan-out notifications and analytics subscribers.
-- Seq and the .NET Aspire Dashboard for observability.
+### Enterprise Systems
+| Diagram item | Implementation |
+|---|---|
+| Core applications | `Inventory.Api` and `Shipping.Api` — separate ASP.NET Core services, each with its own database (simulates independently-owned core systems) |
+| Legacy platforms | `LegacyErp.Adapter` — deliberately old-style service (stored-procedure heavy, quirky field names) behind the transformation/anti-corruption layer above |
+| Data platforms | SQL Server (via Docker) for transactional data in Orders/Inventory/Shipping. *Stretch goal:* a Cosmos DB (emulator) read-optimized store for order history, to show CQRS read/write split |
+| External services | `FakePaymentGateway` and `FakeShippingCarrier` — small mock APIs standing in for Stripe/UPS-style third parties |
 
-This is intentionally local-first and sample-focused: the host services are deliberately lightweight and are meant to evolve into real deployments over time.
+### Observability & Governance (cross-cutting, all layers)
+| Diagram item | Implementation |
+|---|---|
+| Monitoring | OpenTelemetry SDK in every service, exported to the **.NET Aspire Dashboard** (`mcr.microsoft.com/dotnet/aspire-dashboard`, a single open-source Docker container with a built-in OTLP-based UI for traces/metrics/logs — no Azure needed) |
+| Logging | Serilog structured logging everywhere, sink to **Seq** (open source, Docker) for local search |
+| Traceability | OpenTelemetry distributed tracing — a single trace follows a request from `Storefront.Web` → `Orders.Api` → Service Bus → worker → `Inventory.Api`, visualized in the Aspire Dashboard |
+| Security | ASP.NET Core Identity locally for the storefront login (swap-in note for Azure Entra ID when deployed); OAuth client-credentials for partner API access |
+| Operational controls | `Microsoft.FeatureManagement` (open source, works from `appsettings.json` locally, swappable to Azure App Configuration) — e.g. feature-flag the fraud-check rule above |
 
-## 4. Development notes
+---
 
-The repo is intentionally scaffolded to compile before real business logic is implemented. The goal at Milestone 0 is to establish the repo shape, solution boundaries, build pipeline, and infrastructure definitions so that later milestones can add behavior without reworking the architecture.
+## 2. Event Grid locally: a community emulator, used deliberately and transparently
 
-## 5. Enterprise Systems layer (Milestone 1)
+Azure Service Bus ships an official local emulator (`mcr.microsoft.com/azure-messaging/servicebus-emulator`); Event Grid does not have a Microsoft-published one. Earlier drafts of this design worked around that by faking Event Grid's fan-out with a Service Bus topic locally, swapping in real Event Grid only for an eventual Azure deployment. That workaround is no longer necessary: [workleap/wl-eventgrid-emulator](https://github.com/workleap/wl-eventgrid-emulator) is an open-source (Apache 2.0), Docker-distributed Event Grid emulator that supports both push (webhook) and pull delivery, both Custom Topics (EventGridEvents/CloudEvents) and Namespace Topics (CloudEvents), and — critically — works with the **official** `Azure.Messaging.EventGrid` .NET SDK pointed at the emulator's endpoint instead of Azure's, with auth ignored locally. That means the exact same publisher/subscriber code runs unchanged locally and in a real Azure deployment; only the endpoint in configuration differs.
 
-All five services below are real (EF Core + SQL Server where noted, Serilog → Seq, Swagger/OpenAPI, health checks at `/health` and `/health/ready`, buildable via `docker compose up` with the repo root as build context). Every list/POST endpoint returns a `.Contracts` DTO — never a `.Domain` entity — per docs/coding-standards.md.
+- All eventing still goes through an `IIntegrationEventBus` abstraction in code, but now the pub/sub fan-out (`order-events`, subscribers: `notifications`, `analytics`) is a *real* `EventGridIntegrationEventBus` implementation, backed by the emulator locally and real Event Grid in Azure — not a Service Bus topic standing in for it.
+- Service Bus (emulator locally, real Service Bus in Azure) is unchanged and still owns the reliable command queues (`payment-queue`, `inventory-queue`, `shipping-queue`).
+- **Honest caveats, stated plainly rather than glossed over:** this is a small (~20-star), community-maintained project, not a Microsoft-supported tool — reasonable to build a sample on, but not something to imply carries Azure's own guarantee. Its README is explicit that the Event Grid webhook-validation handshake isn't emulated (irrelevant here since subscribers are internal services, not arbitrary external webhooks) and that its retry behavior "is not guaranteed to be 100% accurate" relative to real Event Grid. Both are called out in `docs/architecture.md` and get their own ADR.
+- **One real design consequence:** Orders.Api's transactional-outbox guarantee (see `build-instructions.md`) was originally scoped around MassTransit's Service-Bus-native outbox. Now that the same committed order needs to reliably reach *two* destinations — Service Bus queues and the Event Grid topic — the outbox is split: MassTransit's EF Core outbox still covers the Service Bus leg, and a second, purpose-built EF Core outbox table + dispatcher covers the Event Grid leg via the official SDK. Two small, well-understood mechanisms, each scoped correctly to what it delivers to, rather than stretching one mechanism to cover a transport it wasn't designed for.
 
-### Inventory.Api
-Own database (`InventoryDb`, own `inventory_svc` SQL login). `Product` and `StockReservation`/`StockReservationLine` entities, each with a SQL Server `ROWVERSION` concurrency token. Seeded from `/seed-data/zava-diy-products.seed.json` on Development startup.
+---
 
-- `GET /v1/products` — paged (`skip`/`take`), returns `PagedResponse<ProductResponse>`.
-- `GET /v1/products/{id}` — returns `ProductResponse`, 404 if missing.
-- `POST /v1/reservations` — body `ReserveStockRequest` (OrderId + line items), returns `ReservationResult`. Idempotent by OrderId: a retried call — including a retried *failure* — replays the original outcome rather than re-checking current stock. 200 for `Reserved`, 422 for `InsufficientStock`, 409 (ProblemDetails) if a concurrent reservation raced the same product's stock.
-- `POST /v1/reservations/{id}/release` — compensation endpoint; releasing an already-released reservation is a no-op. 409 on a genuine concurrent conflict.
+## 2a. MassTransit against the Service Bus emulator: what actually works
 
-### Shipping.Api
-Own database (`ShippingDb`, own `shipping_svc` SQL login). `Shipment` entity with a `ROWVERSION` concurrency token.
+Everything below was confirmed by direct testing against the emulator container (Milestone 2 send path, plus a Milestone 3 receive-endpoint probe), not inferred from documentation. An earlier version of this section argued the emulator serves a management API on port `5300`; that was wrong, and this replaces it.
 
-- `POST /v1/shipments` — body `CreateShipmentRequest` (OrderId, RecipientName, Address), returns `ShipmentResponse`. Idempotent by OrderId.
-- `GET /v1/shipments/{orderId}` — returns `ShipmentResponse`, 404 if missing.
+**The emulator has no management API.** Its HTTP port (`5300` by default, `EMULATOR_HTTP_PORT`) serves `/health` and nothing else useful: `ServiceBusAdministrationClient` calls such as `GetQueueAsync` get the same generic Atom "Publicly Listed Services" feed back for every path and fail to parse it. AMQP peek fails too, because the emulator's AMQP endpoint has no `$management` node. So entities cannot be queried or created at runtime — every queue must be pre-declared in `infra/servicebus-config/Config.json`.
 
-### LegacyErp.Adapter
-No database — deliberately no rich domain model (see docs/build-instructions.md). Persists received records to a local JSON-lines file (`data/legacy-order-records.jsonl`) rather than a real table.
+**Config.json must be mounted at `/ServiceBus_Emulator/ConfigFiles/Config.json`.** Mounted anywhere else, the emulator silently starts with its built-in defaults (`queue.1`, `topic.1`) and none of our queues exist — which surfaces as "messaging entity could not be found" errors that look like a connectivity problem. This, together with a SQL credentials mismatch that crash-looped the emulator (it reads `MSSQL_SA_PASSWORD`, not `SQL_USERNAME`/`SQL_PASSWORD`), explains the original multi-hour `IBusControl` startup hang.
 
-- `POST /erp/SubmitOrderRecord` — body `SubmitOrderRecordRequest` (flat, old-style fields: `ORDR_ID`, `CUST_NM`, `TOT_AMT`, `ORDR_DT`, `STAT_CD`). Deliberately **not** under `/v1` — this endpoint models a legacy system's own wire format and routing, not ours, so it's exempt from the versioning convention that applies to the rest of the repo.
+**MassTransit v8 still works against it, with two accommodations, both handled in the shared `ServiceBusEmulatorSupport` helper and Orders.Api's bus configuration:**
 
-### FakePaymentGateway
-No database — this process stands in for the external gateway itself, so its idempotency state is in-memory (`ConcurrentDictionary` keyed by `Idempotency-Key`), same tradeoff called out for LegacyErp.Adapter.
+- MassTransit v8 (the last non-commercial major version) has no built-in emulator mode — that shipped in the paid v9. Orders.Api uses the custom-clients overload, `Host(uri, ServiceBusClient, ServiceBusAdministrationClient)`, with a client per connection string. The administration client cannot get real answers from the emulator, but MassTransit tolerates that when the queue already exists.
+- The emulator enforces a 1-hour ceiling on entity time-to-live/auto-delete-on-idle, well below MassTransit's defaults, so `LowerEntityDefaultsForEmulator` lowers those process-global defaults before the bus is configured.
 
-- `POST /v1/charges` — requires an `Idempotency-Key` header (Stripe's pattern); body `ChargeRequest`, returns `ChargeResult`. Declines deterministically above $5,000, plus a random ~5% decline rate (toggle: `PaymentGateway:RandomDeclinesEnabled`). Logs only a masked card token (last 4 characters) — never the full value.
-- `POST /v1/charges/{id}/refund` — also requires `Idempotency-Key`; body `RefundRequest` (optional partial amount), returns `RefundResult`. 404 if the charge doesn't exist.
+**Verified:** the send path (order POST → EF outbox → `order-placed-trigger`, no errors, outbox drained) and the receive path (a consumer on a pre-provisioned queue starts and consumes a message, both with default consume topology and with `ConfigureConsumeTopology = false` — identical results, so the flag is unnecessary). **Not yet verified:** topics and subscriptions (`Config.json` currently declares none), and the behavior of a full worker or the saga under load or redelivery.
 
-### FakeShippingCarrier
-No database, same in-memory idempotency-by-header pattern as FakePaymentGateway.
+**Readiness checks** can't use the administration client or peek either. `ServiceBusHealthCheck` opens an AMQP sender link to a queue (`CreateMessageBatchAsync`), which proves connectivity and that the queue exists without sending or locking a message.
 
-- `POST /v1/carrier/shipments` — requires an `Idempotency-Key` header; body `CreateCarrierShipmentRequest`, returns `CarrierShipmentResult` (tracking number + estimated delivery date).
+All of this is emulator-only scaffolding — real Azure Service Bus serves the management plane on the same endpoint and needs neither the lowered TTL defaults nor the pre-provisioning — so it's local-dev accommodation, not a change to the real-deployment code path. Worth its own line in the Milestone 7 ADR about the Service Bus emulator, alongside the existing Event Grid emulator caveats above.
+
+---
+
+## 3. Repo layout
+
+One repo, but **one .NET solution per independently deployable service** rather than a single root solution — each service can be opened, built, and tested in isolation, which is closer to how a real microservices codebase is organized. On top of that, every service that owns data splits **entity/domain models** and **wire-format DTOs** into their own separate library projects — e.g. `Orders.Domain` (EF Core entities, private to Orders.Api) vs. `Orders.Contracts` (the DTOs other services reference to call Orders.Api, the one thing deliberately reused across service boundaries, much like depending on a client SDK for a real external API). Sharing a service's Domain would couple services to the same schema; sharing its Contracts is normal and safe. Shared, non-deployable class libraries with no single owning service (the event bus abstraction, observability helpers, business rules) live together under `shared-building-blocks` with their own solution, and both Contracts and shared-building-blocks projects are pulled into consuming services via a plain project reference rather than a NuGet feed (simpler for a sample; noted as a tradeoff in the ADRs).
+
+```
+/services
+  /storefront-web                  Storefront.sln              (ASP.NET Core MVC + Vue3 + Bootstrap5;
+                                                                  references Orders.Contracts, Inventory.Contracts)
+  /orders-api                      Orders.sln
+      Orders.Domain                                             (entities — private to this service)
+      Orders.Contracts                                          (DTOs — referenced by other services)
+      Orders.Infrastructure                                     (EF Core DbContext + migrations)
+      Orders.Api                                                (MediatR, FluentValidation, maps Domain <-> Contracts)
+  /order-fulfillment-orchestrator  OrderFulfillment.sln          (Durable Functions saga; references every
+                                                                  Enterprise Systems service's .Contracts)
+  /workers-payment                 Workers.Payment.sln
+  /workers-inventory                Workers.Inventory.sln
+  /workers-shipping                 Workers.Shipping.sln
+  /workers-notification             Workers.Notification.sln
+  /inventory-api                    Inventory.Api.sln            (same Domain/Contracts/Infrastructure/Api shape as Orders)
+  /shipping-api                     Shipping.Api.sln             (same shape)
+  /legacy-erp-adapter                LegacyErp.Adapter.sln        (Contracts + host only — no domain of its own)
+  /fake-payment-gateway              FakePaymentGateway.sln       (Contracts + host only, like a third-party SDK)
+  /fake-shipping-carrier             FakeShippingCarrier.sln      (Contracts + host only)
+  /api-gateway                      Gateway.sln                  (phase 3 — YARP, stands in for API Management locally)
+  /shared-building-blocks           BuildingBlocks.sln           (Integration.EventBus, BuildingBlocks.Messaging,
+                                                                  BuildingBlocks.Observability, Processing.Rules —
+                                                                  genuinely common code with no single owning service)
+/infra
+  docker-compose.yml               (SQL Server, Service Bus emulator, Seq, Aspire Dashboard, all services)
+  servicebus-config/
+  /bicep                           (phase 2 — real Azure deployment)
+/docs
+  architecture.md
+  coding-standards.md
+  adr/
+README.md
+global.json
+build-all.sh                       (builds/tests every services/*/*.sln — there's no single root solution)
+```
+
+13 solutions, ~35 projects by the end. Full milestone-by-milestone build instructions for this layout, including exact Claude Code prompts, live in the companion doc `build-instructions.md`.
+
+---
+
+## 4. Phased build plan
+
+**Phase 1 — MVP, fully local, all layers present**
+Storefront checkout → Orders API → Service Bus (emulator) → Durable Functions saga → Inventory/Shipping/Payment workers and APIs → Aspire Dashboard + Seq for observability. One database technology (SQL Server) throughout. This alone proves every box in the diagram end to end.
+
+**Phase 2 — Enhancements**
+Cosmos DB (emulator) as a CQRS read-store for order history; real Event Grid swapped in via the abstraction; Bicep templates for an actual Azure deployment (App Service or Container Apps, Service Bus, SQL, Event Grid, API Management, Application Insights); Entra ID auth.
+
+**Phase 3 — Governance polish**
+API Management policies (or YARP locally as a stand-in gateway) for rate limiting/routing; feature flags wired into a real scenario; a short architecture-decision-records (ADR) set explaining each Azure-vs-open-source choice, for the target audience of architects evaluating the same decisions.
+
+---
+
+## 5. Decisions made
+
+1. Repo: pushed to GitHub as `vectorloom/mesh-loom`.
+2. .NET version: .NET 10 throughout.
+3. Vue.js integration: via CDN (`<script>` tag in Razor views), no build tooling.
+4. Build cadence: milestone-by-milestone, stopping for review after each — see `build-instructions.md`.
+5. Repo structure: one solution per independently deployable service (see section 3 above), not a single root solution.
+
+---
+
+## 6. As-built: Enterprise Systems layer (Milestone 1)
+
+Kept here so this design doc stays a truthful reference, not just the original plan — this section is a summary of the repo's own `docs/architecture.md`, which Claude Code updates as the source of truth each milestone; check there for anything more current than what's captured below.
+
+All five services are real (EF Core + SQL Server where noted, Serilog → Seq, Swagger/OpenAPI, health checks at `/health` and `/health/ready`, buildable via `docker compose up` with the repo root as build context). Every list/POST endpoint returns a `.Contracts` DTO, never a `.Domain` entity.
+
+**Inventory.Api** — own database (`InventoryDb`, own `inventory_svc` SQL login). `Product` and `StockReservation`/`StockReservationLine` entities, each with a SQL Server `ROWVERSION` concurrency token. Seeded from `/seed-data/zava-diy-products.seed.json` on Development startup. `GET /v1/products` (paged, `PagedResponse<ProductResponse>`), `GET /v1/products/{id}` (404 if missing), `POST /v1/reservations` (idempotent by OrderId — a retried call, including a retried *failure*, replays the original outcome rather than re-checking current stock; 200 Reserved, 422 InsufficientStock, 409 on a genuine concurrent conflict), `POST /v1/reservations/{id}/release` (compensation endpoint, no-op if already released).
+
+**Shipping.Api** — own database (`ShippingDb`, own `shipping_svc` login). `Shipment` entity with a `ROWVERSION` token. `POST /v1/shipments` (idempotent by OrderId), `GET /v1/shipments/{orderId}`.
+
+**LegacyErp.Adapter** — no database, deliberately no rich domain model. Persists to a local JSON-lines file (`data/legacy-order-records.jsonl`). `POST /erp/SubmitOrderRecord` (flat, old-style fields — `ORDR_ID`, `CUST_NM`, `TOT_AMT`, `ORDR_DT`, `STAT_CD`), deliberately **not** under `/v1` since it models a legacy system's own wire format, not ours.
+
+**FakePaymentGateway** — no database; idempotency state in-memory (`ConcurrentDictionary` keyed by `Idempotency-Key`). `POST /v1/charges` (declines deterministically above $5,000, plus a random ~5% decline rate toggled via `PaymentGateway:RandomDeclinesEnabled`; logs only a masked card token), `POST /v1/charges/{id}/refund` (404 if the charge doesn't exist).
+
+**FakeShippingCarrier** — no database, same in-memory idempotency pattern. `POST /v1/carrier/shipments` (returns tracking number + estimated delivery date).
+
+---
+
+## 7. As-built: Integration layer (Milestone 2)
+
+**Integration.EventBus** (shared-building-blocks) — `IIntegrationEventBus.PublishAsync<T>` is the one call a producer uses; `CompositeIntegrationEventBus` is its only production registration, fanning that single call out to two independent legs: `ServiceBusIntegrationEventBus` sends via MassTransit's `ISendEndpointProvider` to the queue(s) `IServiceBusEventRouter` resolves for the event's type (`DefaultServiceBusEventRouter`: `OrderPlaced` → `order-placed-trigger`, `payment-queue`, `inventory-queue`, `shipping-queue`; `OrderCancelled` → `order-placed-trigger`) — when the caller's `DbContext` has MassTransit's EF Core outbox configured, these sends are captured into that outbox instead of hitting the network immediately. `EventGridIntegrationEventBus` writes an outbox row via the owning service's `IEventGridOutboxWriter` and never calls Event Grid directly; the owning service (Orders.Api) implements that interface against its own `DbContext` and runs the actual dispatcher. `OrderPlaced`/`OrderCancelled` (`Integration.EventBus.Events`) are the one wire contract genuinely shared across service boundaries, and only change additively per docs/coding-standards.md.
+
+**Orders.Api** — own database (`OrdersDb`, own `orders_svc` login). `Order`/`OrderLineItem` entities; `Order` carries a `ROWVERSION` token and an `OrderStatus` (`Pending`, `PendingReview`, `InventoryReserved`, `PaymentCharged`, `Shipped`, `Completed`, `Failed`, `Compensated` — only `Pending` is reachable so far; the rest activate with the saga in Milestone 4+). `OrdersDbContext` also owns MassTransit's outbox tables (`InboxState`/`OutboxMessage`/`OutboxState`) and the hand-rolled `EventGridOutboxMessages` table, all created by the same `InitialCreate` migration. `POST /v1/orders` validates via a `ValidationBehavior` MediatR pipeline step, maps the request to an `Order`, publishes `OrderPlaced` via `CompositeIntegrationEventBus` (enqueuing both outboxes), and persists the `Order` row plus both outbox rows in one `SaveChangesAsync` call — nothing is sent over the network synchronously inside the request; MassTransit's bus-outbox delivery service and `EventGridOutboxDispatcher` (a polling `BackgroundService`) each deliver afterward, independently, once the transaction commits. `GET /v1/orders/{id}` returns 404 if missing. Protected by a basic OAuth2 client-credentials flow (`POST /connect/token`) representing the Experience layer's partner interfaces — a local, sample-scoped token issuer standing in for a real identity provider.
+
+**MassTransit against the Service Bus emulator** — see section 2a above; the short version is that the emulator has no management API (queues must be pre-declared in `Config.json`, mounted at `/ServiceBus_Emulator/ConfigFiles/Config.json`), and MassTransit v8's custom-clients `Host(uri, ServiceBusClient, ServiceBusAdministrationClient)` overload plus a lowered entity-TTL default (both in the shared `ServiceBusEmulatorSupport` helper) is enough for send and receive to work unmodified.
