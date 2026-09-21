@@ -1,4 +1,4 @@
-using Azure.Messaging.ServiceBus.Administration;
+using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Orders.Api.ServiceBus;
@@ -6,10 +6,14 @@ namespace Orders.Api.ServiceBus;
 /// <summary>
 /// Readiness actually checks Service Bus connectivity, not just that the process is up -- per
 /// docs/coding-standards.md ("/health/ready ... actually checks its DB and Service Bus
-/// connectivity"). Confirms the order-placed-trigger queue is reachable via the same
-/// management-plane client MassTransit uses to verify Config.json's pre-provisioned queues.
+/// connectivity"). Opens an AMQP sender link to the order-placed-trigger queue: the emulator's
+/// HTTP port (5300) does not implement the management API (every path answers with the same
+/// Atom "Publicly Listed Services" feed) and its AMQP endpoint has no $management node, so
+/// neither ServiceBusAdministrationClient nor PeekMessage can be used. CreateMessageBatchAsync
+/// forces the link open without sending or locking anything, which proves the connection works
+/// and the Config.json queue exists.
 /// </summary>
-public class ServiceBusHealthCheck(ServiceBusAdministrationClient adminClient) : IHealthCheck
+public class ServiceBusHealthCheck(ServiceBusClient client) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context,
@@ -17,7 +21,8 @@ public class ServiceBusHealthCheck(ServiceBusAdministrationClient adminClient) :
     {
         try
         {
-            await adminClient.GetQueueAsync("order-placed-trigger", cancellationToken);
+            await using var sender = client.CreateSender("order-placed-trigger");
+            using var batch = await sender.CreateMessageBatchAsync(cancellationToken);
             return HealthCheckResult.Healthy();
         }
         catch (Exception ex)

@@ -51,15 +51,14 @@ services:
     environment:
       SQL_SERVER: servicebus-emulator-db
       SQL_DATABASE: AzureServiceBusEmulatorDb
-      SQL_USERNAME: sa
-      SQL_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
       ACCEPT_EULA: "Y"
-      # Management-plane port for ServiceBusAdministrationClient (MassTransit needs this to verify
-      # the queues Config.json pre-creates — see
-      # services/orders-api/src/Orders.Api/ServiceBus/ServiceBusEmulatorSupport.cs). 5300
-      # is the emulator's documented default; declared explicitly rather than relying on the image
-      # default. The previous "9090:9090" mapping here was a stale placeholder that pointed at
-      # nothing the container actually listens on.
+      # HTTP port (5300 is the emulator's documented default, declared explicitly). Verified
+      # against this image: it serves /health, but NOT the management API --
+      # ServiceBusAdministrationClient calls (e.g. GetQueueAsync) get the same generic Atom
+      # "Publicly Listed Services" feed back for every path and fail to parse it, and AMQP
+      # peek fails too (no $management node). Don't rely on either; see
+      # services/orders-api/src/Orders.Api/ServiceBus/ServiceBusEmulatorSupport.cs.
       EMULATOR_HTTP_PORT: "5300"
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
@@ -67,7 +66,9 @@ services:
       - "5672:5672"
       - "5300:5300"
     volumes:
-      - ./servicebus-config:/ServiceBus/Config
+      # Must be mounted at exactly this path: anywhere else and the emulator silently starts
+      # with its built-in defaults (queue.1 / topic.1) instead of our queues.
+      - ./servicebus-config/Config.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro
     # No docker-compose healthcheck: this image ships no shell and no curl/wget (verified via
     # `docker export` — nothing under bin/), so a CMD-SHELL or CMD probe isn't possible here.
     # orders-api depends on "service_started" instead, same as eventgridemulator/seq below.
