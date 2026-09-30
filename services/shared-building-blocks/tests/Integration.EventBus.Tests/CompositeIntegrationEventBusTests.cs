@@ -65,4 +65,26 @@ public class CompositeIntegrationEventBusTests : IAsyncLifetime
         var enqueued = Assert.Single(_eventGridWriter.Enqueued);
         Assert.Equal(orderPlaced.EventId, enqueued.EventId);
     }
+
+    [Fact]
+    public async Task PublishAsync_FlaggedOrderPlaced_SendsNothingToServiceBus_ButStillEnqueuesEventGrid()
+    {
+        using var scope = _provider.CreateScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
+
+        var orderPlaced = new OrderPlaced(
+            Guid.NewGuid(),
+            DateTimeOffset.UtcNow,
+            Guid.NewGuid(),
+            "customer-1",
+            5000m,
+            [new OrderPlacedLineItem(Guid.NewGuid(), 1, 5000m)],
+            RequiresReview: true);
+
+        await bus.PublishAsync(orderPlaced, _harness.CancellationToken);
+
+        Assert.Empty(_harness.Sent.Select<OrderPlaced>(_harness.CancellationToken).ToList());
+        var enqueued = Assert.Single(_eventGridWriter.Enqueued);
+        Assert.Equal(orderPlaced.EventId, enqueued.EventId);
+    }
 }

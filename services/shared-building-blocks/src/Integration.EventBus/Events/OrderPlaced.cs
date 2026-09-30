@@ -12,6 +12,9 @@ namespace Integration.EventBus.Events;
 /// treat it as sensitive: log only its masked form (last 4).</param>
 /// <param name="RecipientName">Added in Milestone 3a, for the shipping worker.</param>
 /// <param name="ShippingAddress">Added in Milestone 3a, for the shipping worker.</param>
+/// <param name="RequiresReview">Added in Milestone 3b. True when a Processing.Rules fraud check
+/// flagged the order (it was created as PendingReview): the Service Bus leg routes it nowhere, so
+/// fulfillment doesn't start, while Event Grid still announces it ("received, under review").</param>
 public sealed record OrderPlaced(
     Guid EventId,
     DateTimeOffset OccurredAtUtc,
@@ -21,7 +24,8 @@ public sealed record OrderPlaced(
     IReadOnlyList<OrderPlacedLineItem> Items,
     string? PaymentMethodToken = null,
     string? RecipientName = null,
-    string? ShippingAddress = null) : IIntegrationEvent
+    string? ShippingAddress = null,
+    bool RequiresReview = false) : IIntegrationEvent
 {
     // The compiler-generated record ToString() would print PaymentMethodToken in full, so any
     // "{Event}" log line would leak it; print the masked form instead.
@@ -30,7 +34,8 @@ public sealed record OrderPlaced(
         builder.Append($"EventId = {EventId}, OccurredAtUtc = {OccurredAtUtc}, OrderId = {OrderId}, ");
         builder.Append($"CustomerId = {CustomerId}, TotalAmount = {TotalAmount}, Items = {Items.Count} item(s), ");
         builder.Append($"PaymentMethodToken = {PaymentMethodTokenMasking.Mask(PaymentMethodToken)}, ");
-        builder.Append($"RecipientName = {RecipientName}, ShippingAddress = {ShippingAddress}");
+        builder.Append($"RecipientName = {RecipientName}, ShippingAddress = {ShippingAddress}, ");
+        builder.Append($"RequiresReview = {RequiresReview}");
         return true;
     }
 }

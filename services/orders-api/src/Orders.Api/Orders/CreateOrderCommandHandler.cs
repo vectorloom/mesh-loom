@@ -1,20 +1,31 @@
 using Integration.EventBus.Events;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using Orders.Contracts;
 using Orders.Domain;
 using Orders.Infrastructure;
+using Processing.Rules;
 
 namespace Orders.Api.Orders;
 
 public class CreateOrderCommandHandler(
     OrdersDbContext db,
     Integration.EventBus.IIntegrationEventBus eventBus,
+    IFraudCheck fraudCheck,
     ILogger<CreateOrderCommandHandler> logger)
     : IRequestHandler<CreateOrderCommand, OrderResponse>
 {
+    private static readonly EventId OrderFlaggedForReview = new(3001, nameof(OrderFlaggedForReview));
+
     public async Task<OrderResponse> Handle(CreateOrderCommand command, CancellationToken cancellationToken)
     {
         var request = command.Request;
+
+        // Checked before this order is added, so it can't count itself. Not serialized: two
+        // concurrent first orders from the same customer can both see "no previous order" and
+        // both count as first. Acceptable for this rule -- the worst case is an extra manual
+        // review, never a skipped one.
+        var isFirstOrder = !await db.Orders.AnyAsync(o => o.CustomerId == request.CustomerId, cancellationToken);
 
         var order = new Order
         {
@@ -35,6 +46,24 @@ public class CreateOrderCommandHandler(
         };
         order.TotalAmount = order.Lines.Sum(line => line.Quantity * line.UnitPrice);
 
+        var fraudCheckResult = fraudCheck.Evaluate(order.ToFraudCheckInput(isFirstOrder));
+        if (fraudCheckResult.RequiresReview)
+        {
+            // Pending -> PendingReview is an allowed edge, so the order is inserted as
+            // PendingReview and never starts fulfillment (see RequiresReview on OrderPlaced below).
+            // TODO(Milestone 4+): releasing a reviewed order (PendingReview -> Pending, then
+            // publishing a fulfillment-starting event) is out of scope for Milestone 3 -- see
+            // docs/architecture.md section 9.
+            order.TransitionTo(OrderStatus.PendingReview);
+            logger.LogWarning(
+                OrderFlaggedForReview,
+                "OrderFlaggedForReview: order {OrderId} for customer {CustomerId} ({TotalAmount}) held as PendingReview. Reason: {Reason}",
+                order.Id,
+                order.CustomerId,
+                order.TotalAmount,
+                fraudCheckResult.Reason);
+        }
+
         db.Orders.Add(order);
 
         var orderPlaced = new OrderPlaced(
@@ -46,21 +75,24 @@ public class CreateOrderCommandHandler(
             order.Lines.Select(line => new OrderPlacedLineItem(line.ProductId, line.Quantity, line.UnitPrice)).ToList(),
             order.PaymentMethodToken,
             order.RecipientName,
-            order.ShippingAddress);
+            order.ShippingAddress,
+            RequiresReview: fraudCheckResult.RequiresReview);
 
         // Enqueues into both outboxes (MassTransit's for Service Bus, EventGridOutboxMessages for
         // Event Grid) without touching the network -- the single SaveChangesAsync below commits
         // the Order row and both outbox rows in one transaction. See docs/coding-standards.md,
-        // "Transactional outbox, not a bare dual write".
+        // "Transactional outbox, not a bare dual write". A flagged order routes to no Service Bus
+        // queue, so only the Event Grid row is written for it.
         await eventBus.PublishAsync(orderPlaced, cancellationToken);
 
         await db.SaveChangesAsync(cancellationToken);
 
         logger.LogInformation(
-            "Order {OrderId} placed for customer {CustomerId}: {TotalAmount}, payment method {MaskedPaymentMethodToken}.",
+            "Order {OrderId} placed for customer {CustomerId}: {TotalAmount}, status {Status}, payment method {MaskedPaymentMethodToken}.",
             order.Id,
             order.CustomerId,
             order.TotalAmount,
+            order.Status,
             PaymentMethodTokenMasking.Mask(order.PaymentMethodToken));
 
         return OrderMapping.ToResponse(order);

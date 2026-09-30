@@ -19,6 +19,7 @@ using Orders.Api.Validation;
 using Orders.Domain;
 using Orders.Infrastructure;
 using Orders.Infrastructure.Outbox;
+using Processing.Rules;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -39,6 +40,10 @@ builder.Services.AddDbContext<OrdersDbContext>(options =>
 builder.Services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblyContaining<Program>());
 builder.Services.AddTransient(typeof(MediatR.IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
 builder.Services.AddValidatorsFromAssemblyContaining<CreateOrderCommandValidator>();
+
+// First-order high-value review rule (FraudCheck:HighValueThreshold), applied when an order is
+// placed -- see CreateOrderCommandHandler.
+builder.Services.AddFraudChecks(builder.Configuration);
 
 builder.Services.AddIntegrationEventBus();
 builder.Services.AddScoped<IEventGridOutboxWriter, EventGridOutboxDbWriter>();

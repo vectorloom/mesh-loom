@@ -20,6 +20,27 @@ public class DefaultServiceBusEventRouterTests
     }
 
     [Fact]
+    public void OrderPlacedFlaggedForReview_RoutesNowhere()
+    {
+        // PendingReview orders must not start fulfillment; Event Grid still announces them.
+        var orderPlaced = new OrderPlaced(
+            Guid.NewGuid(), DateTimeOffset.UtcNow, Guid.NewGuid(), "customer-1", 5000m, [], RequiresReview: true);
+
+        var queues = _router.GetQueueNames(orderPlaced);
+
+        Assert.Empty(queues);
+    }
+
+    [Fact]
+    public void OrderPlacedNotFlagged_RoutesToTriggerQueue()
+    {
+        var orderPlaced = new OrderPlaced(
+            Guid.NewGuid(), DateTimeOffset.UtcNow, Guid.NewGuid(), "customer-1", 5000m, [], RequiresReview: false);
+
+        Assert.Equal(["order-placed-trigger"], _router.GetQueueNames(orderPlaced));
+    }
+
+    [Fact]
     public void OrderCancelled_RoutesToTriggerQueueOnly()
     {
         var orderCancelled = new OrderCancelled(Guid.NewGuid(), DateTimeOffset.UtcNow, Guid.NewGuid(), "customer changed mind");

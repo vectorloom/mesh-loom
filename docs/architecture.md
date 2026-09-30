@@ -30,7 +30,7 @@
 | Diagram item | Implementation |
 |---|---|
 | Background workers | .NET `Worker Service` processes: `PaymentWorker`, `InventoryWorker`, `ShippingWorker`, `NotificationWorker` — each owns one Service Bus queue/subscription |
-| Business rules | A small rules component (NRules, open source) — e.g. "orders over $1000 from a first-time customer are flagged for manual review" |
+| Business rules | `Processing.Rules`: hand-rolled rules-as-code (originally planned as NRules; see section 9 for why not). "Orders over $1000 from a first-time customer are flagged for manual review" |
 | Validation | FluentValidation, wired in as a MediatR pipeline behavior in `Orders.Api` |
 | Asynchronous operations | MassTransit (open source) on top of Azure Service Bus — gives consumer abstraction, retry policies, and the transactional outbox pattern for reliable publishing |
 
@@ -240,3 +240,20 @@ Transitioning to the *current* status is an idempotent no-op: it writes nothing 
 **Pinned images and the management-API finding.** See section 2a: emulator 2.0.1 and `mssql/server:2022-CU27-ubuntu-22.04` are pinned in compose and in every Testcontainers fixture, the emulator's companion database moved from `azure-sql-edge` to that same `mssql/server` image, and runtime queue management was shown to work (a decisive round-trip test replaced the old diagnostic). `Config.json` remains the declared topology.
 
 **Swagger shows the internal key.** `SwaggerGenOptions.AddInternalApiKeySecurity()` (in `BuildingBlocks.ServiceAuth`, opt-in so services without Swagger never load Swashbuckle) adds an apiKey definition for `X-Internal-Api-Key`. Its operation filter applies that definition only to endpoints whose authorization metadata names the `InternalService` policy, replacing the operation's requirements, so Orders.Api's internal route doesn't also advertise the partner Bearer scheme it would reject. Used by Orders.Api, Inventory.Api, Shipping.Api, FakePaymentGateway and FakeShippingCarrier. Orders.Api keeps its document-level Bearer definition for partner routes.
+
+### Part 2: the fraud-check rule
+
+**`Processing.Rules`, hand-rolled, no NRules.** One rule doesn't justify a rules engine: NRules brings a Rete network, its own fluent DSL and a session lifecycle to evaluate a single `if`. The rule is plain C#, unit-tested in isolation. If the rule set grows into many interacting rules, NRules (still referenced in `Directory.Packages.props`) is the upgrade path. The project is shared, so it references no service's Domain. Callers map to plain records.
+
+- `FraudCheckInput(decimal TotalAmount, bool IsFirstOrder)` → `IFraudCheck.Evaluate` → `FraudCheckResult(bool RequiresReview, string? Reason)`.
+- `FirstOrderHighValueRule`: flags when `IsFirstOrder` **and** `TotalAmount` is strictly greater than `FraudCheck:HighValueThreshold` (default `1000`; an order of exactly the threshold passes). Registered by `AddFraudChecks(IConfiguration)`.
+
+**Wired into Orders.Api's `CreateOrderCommandHandler`.** `IsFirstOrder` is "no existing order for this `CustomerId`", checked before the new order is added. The check isn't serialized, so two concurrent first orders from one customer can both count as first. That's acceptable: the worst case is an extra review, never a skipped one. Orders.Api maps its `Order` to `FraudCheckInput` itself. A flagged order:
+
+- is persisted as **`PendingReview`** (built as `Pending`, then `TransitionTo(PendingReview)`, an allowed edge) and logs a structured `OrderFlaggedForReview` warning (event id 3001) with the reason;
+- publishes `OrderPlaced` with the new optional trailing **`RequiresReview = true`** (additive, per the versioning rule). `DefaultServiceBusEventRouter` returns **no queues** for it, and `ServiceBusIntegrationEventBus` treats an empty routing list as a no-op, so no MassTransit outbox row is written and fulfillment never starts. The Event Grid leg still publishes it, so notifications can say "received, under review";
+- returns `201` with status `PendingReview`.
+
+Tests: rule unit tests (above / at / below threshold, repeat customer, custom threshold) and Orders.Api integration tests. The flagged-order test asserts on the outbox tables inside an uncommitted transaction (deterministic, since delivered MassTransit rows are deleted), a normal order still reaches `order-placed-trigger`, and a second high-value order from the same customer isn't flagged.
+
+**Out of scope for Milestone 3:** releasing a reviewed order (`PendingReview → Pending`, then publishing a fulfillment-starting event). There is a `TODO` in `CreateOrderCommandHandler`; until then a flagged order stays in `PendingReview`.

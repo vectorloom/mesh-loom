@@ -7,13 +7,17 @@ namespace Integration.EventBus.ServiceBus;
 /// goes ONLY to order-placed-trigger: the Inventory -> payment-queue -> shipping-queue chain is
 /// driven step by step by the workers (Milestone 3c/3d) sending explicit command messages once
 /// the previous step succeeds, not by fanning the event out to every command queue at once
-/// (which would let payment and shipping run before stock is reserved). OrderCancelled likewise
+/// (which would let payment and shipping run before stock is reserved). As of Milestone 3b, an
+/// OrderPlaced with RequiresReview = true (flagged by the fraud check, order is PendingReview)
+/// routes to NO queue, so fulfillment never starts for it; ServiceBusIntegrationEventBus treats
+/// the empty list as a no-op, and the Event Grid leg still announces the order. OrderCancelled
 /// only needs the trigger queue.
 /// </summary>
 public sealed class DefaultServiceBusEventRouter : IServiceBusEventRouter
 {
     public IReadOnlyCollection<string> GetQueueNames(IIntegrationEvent @event) => @event switch
     {
+        OrderPlaced { RequiresReview: true } => [],
         OrderPlaced => ["order-placed-trigger"],
         OrderCancelled => ["order-placed-trigger"],
         _ => throw new NotSupportedException(

@@ -18,7 +18,16 @@ public sealed class ServiceBusIntegrationEventBus(
     public async Task PublishAsync<TEvent>(TEvent @event, CancellationToken cancellationToken = default)
         where TEvent : IIntegrationEvent
     {
-        foreach (var queueName in router.GetQueueNames(@event))
+        var queueNames = router.GetQueueNames(@event);
+
+        // An empty routing list is a deliberate "send nowhere" (e.g. an OrderPlaced flagged for
+        // review must not start fulfillment), not an error -- the Event Grid leg still publishes.
+        if (queueNames.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var queueName in queueNames)
         {
             var endpoint = await sendEndpointProvider.GetSendEndpoint(new Uri($"queue:{queueName}"));
             await endpoint.Send(@event, cancellationToken);

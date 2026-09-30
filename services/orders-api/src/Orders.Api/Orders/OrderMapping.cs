@@ -1,5 +1,6 @@
 using Orders.Contracts;
 using Orders.Domain;
+using Processing.Rules;
 
 namespace Orders.Api.Orders;
 
@@ -16,4 +17,9 @@ public static class OrderMapping
         order.RecipientName is null || order.ShippingAddress is null
             ? null
             : new ShippingDetails(order.RecipientName, order.ShippingAddress));
+
+    /// <summary>Maps to the shared rule's plain input record here, in Orders.Api, because
+    /// Processing.Rules is a shared project and must not see Orders.Domain.</summary>
+    public static FraudCheckInput ToFraudCheckInput(this Order order, bool isFirstOrder) =>
+        new(order.TotalAmount, isFirstOrder);
 }
