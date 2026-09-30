@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using MeshLoom.Testing;
 using Testcontainers.MsSql;
 
 namespace Inventory.Api.Tests;
@@ -17,7 +18,7 @@ namespace Inventory.Api.Tests;
 /// </summary>
 public class InventoryApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    private readonly MsSqlContainer _sqlContainer = new MsSqlBuilder().Build();
+    private readonly MsSqlContainer _sqlContainer = new MsSqlBuilder(TestImages.MsSql).Build();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {

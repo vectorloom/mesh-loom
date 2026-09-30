@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using Azure.Messaging.ServiceBus;
-using Azure.Messaging.ServiceBus.Administration;
 using MassTransit.EntityFrameworkCoreIntegration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -53,22 +52,6 @@ public class DiagnosticOutboxTests(OrdersApiFixture fixture)
         catch (Exception ex)
         {
             throw new Exception($"Send via IBusControl failed: {ex.GetType().FullName}: {ex.Message}\nInner: {ex.InnerException?.GetType().FullName}: {ex.InnerException?.Message}\n{ex}", ex);
-        }
-    }
-
-    [Fact]
-    public async Task Diagnose_AdminClient_CanCreateArbitraryTempQueue()
-    {
-        var adminClient = new ServiceBusAdministrationClient(fixture.ServiceBusAdminConnectionString);
-        var tempQueueName = $"diagnostic-temp-{Guid.NewGuid():N}";
-
-        try
-        {
-            await adminClient.CreateQueueAsync(tempQueueName);
-        }
-        catch (Exception ex)
-        {
-            throw new Exception($"CreateQueueAsync failed: {ex.GetType().Name}: {ex.Message}", ex);
         }
     }
 

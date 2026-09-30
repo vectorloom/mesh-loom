@@ -1,10 +1,18 @@
+# Pinned image versions, each defined once here and referenced by anchor below. The
+# Testcontainers fixtures pin the same tags (services/shared-building-blocks/tests/TestImages.cs);
+# ComposeImagesMatchTestImagesTests fails if the two drift apart. See docs/architecture.md
+# section 2a for why the Service Bus emulator's own database is mssql/server, not azure-sql-edge.
+x-images:
+  mssql: &mssql-image mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04
+  servicebus-emulator: &servicebus-emulator-image mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1
+
 services:
   sqlserver:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: *mssql-image
     container_name: mesh-loom-sqlserver
     environment:
       ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in}
       MSSQL_PID: Developer
     ports:
       - "1433:1433"
@@ -22,43 +30,46 @@ services:
   # after running infra/sql-init/init-databases.sql; inventory-api/shipping-api wait for it
   # to complete successfully before starting.
   sql-init:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: *mssql-image
     container_name: mesh-loom-sql-init
     depends_on:
       sqlserver:
         condition: service_healthy
     environment:
-      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in}
+      ORDERS_SVC_PASSWORD: ${ORDERS_SVC_PASSWORD:?ORDERS_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in}
+      INVENTORY_SVC_PASSWORD: ${INVENTORY_SVC_PASSWORD:?INVENTORY_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in}
+      SHIPPING_SVC_PASSWORD: ${SHIPPING_SVC_PASSWORD:?SHIPPING_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in}
     volumes:
       - ./sql-init:/sql-init:ro
-    entrypoint: ["/bin/bash", "-c", "/opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa -P \"$$MSSQL_SA_PASSWORD\" -i /sql-init/init-databases.sql"]
+    # The per-service login passwords reach init-databases.sql as sqlcmd scripting variables
+    # (-v), so the script itself holds no password literals.
+    entrypoint: ["/bin/bash", "-c", "/opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa -P \"$$MSSQL_SA_PASSWORD\" -v ORDERS_SVC_PASSWORD=\"$$ORDERS_SVC_PASSWORD\" INVENTORY_SVC_PASSWORD=\"$$INVENTORY_SVC_PASSWORD\" SHIPPING_SVC_PASSWORD=\"$$SHIPPING_SVC_PASSWORD\" -i /sql-init/init-databases.sql"]
     restart: "no"
 
   servicebus-emulator-db:
-    image: mcr.microsoft.com/azure-sql-edge:latest
+    image: *mssql-image
     container_name: mesh-loom-servicebus-db
     environment:
       ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "1434:1433"
 
   servicebus-emulator:
-    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
+    image: *servicebus-emulator-image
     container_name: mesh-loom-servicebus
     depends_on:
       - servicebus-emulator-db
     environment:
       SQL_SERVER: servicebus-emulator-db
       SQL_DATABASE: AzureServiceBusEmulatorDb
-      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong!Passw0rd}
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in}
       ACCEPT_EULA: "Y"
-      # HTTP port (5300 is the emulator's documented default, declared explicitly). Verified
-      # against this image: it serves /health, but NOT the management API --
-      # ServiceBusAdministrationClient calls (e.g. GetQueueAsync) get the same generic Atom
-      # "Publicly Listed Services" feed back for every path and fail to parse it, and AMQP
-      # peek fails too (no $management node). Don't rely on either; see
-      # services/shared-building-blocks/src/BuildingBlocks.Messaging/ServiceBusEmulatorSupport.cs.
+      # HTTP port (5300 is the emulator's documented default, declared explicitly): /health plus
+      # the management API, which works on the pinned 2.0.1 image (runtime create/get/delete
+      # verified -- docs/architecture.md section 2a). Queues are still declared in Config.json
+      # as the single, reviewable source of truth.
       EMULATOR_HTTP_PORT: "5300"
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
@@ -129,6 +140,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      ConnectionStrings__InventoryDb: "Server=sqlserver,1433;Database=InventoryDb;User Id=inventory_svc;Password=${INVENTORY_SVC_PASSWORD:?INVENTORY_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5101:8080"
@@ -152,6 +164,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      ConnectionStrings__ShippingDb: "Server=sqlserver,1433;Database=ShippingDb;User Id=shipping_svc;Password=${SHIPPING_SVC_PASSWORD:?SHIPPING_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5102:8080"
@@ -233,6 +246,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      ConnectionStrings__OrdersDb: "Server=sqlserver,1433;Database=OrdersDb;User Id=orders_svc;Password=${ORDERS_SVC_PASSWORD:?ORDERS_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"

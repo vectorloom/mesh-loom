@@ -2,6 +2,8 @@ using System.Net.Http.Json;
 using Azure.Messaging.ServiceBus;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
+using DotNet.Testcontainers.Networks;
+using MeshLoom.Testing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -23,13 +25,32 @@ namespace Orders.Api.Tests;
 /// </summary>
 public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    private readonly MsSqlContainer _sqlContainer = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
+    private const string ServiceBusDbAlias = "servicebus-db";
+    private const string ServiceBusDbPassword = "Test-only-Sb-Emulator-Db-1";
 
-    private readonly ServiceBusContainer _serviceBusContainer = new ServiceBusBuilder(
-            "mcr.microsoft.com/azure-messaging/servicebus-emulator:latest")
-        .WithAcceptLicenseAgreement(true)
-        .WithConfig(Path.Combine(AppContext.BaseDirectory, "servicebus-config", "Config.json"))
-        .Build();
+    private readonly MsSqlContainer _sqlContainer = new MsSqlBuilder(TestImages.MsSql).Build();
+
+    // The emulator's own backing database is supplied explicitly (rather than left to
+    // ServiceBusBuilder's default) so it is pinned to the same image as docker-compose's
+    // servicebus-emulator-db.
+    private readonly INetwork _serviceBusNetwork;
+    private readonly MsSqlContainer _serviceBusDbContainer;
+    private readonly ServiceBusContainer _serviceBusContainer;
+
+    public OrdersApiFixture()
+    {
+        _serviceBusNetwork = new NetworkBuilder().Build();
+        _serviceBusDbContainer = new MsSqlBuilder(TestImages.MsSql)
+            .WithPassword(ServiceBusDbPassword)
+            .WithNetwork(_serviceBusNetwork)
+            .WithNetworkAliases(ServiceBusDbAlias)
+            .Build();
+        _serviceBusContainer = new ServiceBusBuilder(TestImages.ServiceBusEmulator)
+            .WithAcceptLicenseAgreement(true)
+            .WithMsSqlContainer(_serviceBusNetwork, _serviceBusDbContainer, ServiceBusDbAlias, ServiceBusDbPassword)
+            .WithConfig(Path.Combine(AppContext.BaseDirectory, "servicebus-config", "Config.json"))
+            .Build();
+    }
 
     /// <summary>Test-only value for InternalAuth:ApiKey (the real one comes from user-secrets or
     /// infra/.env and is never committed).</summary>
@@ -187,6 +208,8 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         await WebhookReceiver.DisposeAsync();
         await _eventGridContainer.DisposeAsync();
         await _serviceBusContainer.DisposeAsync();
+        await _serviceBusDbContainer.DisposeAsync();
+        await _serviceBusNetwork.DisposeAsync();
         await _sqlContainer.DisposeAsync();
         File.Delete(_eventGridConfigPath);
         await base.DisposeAsync();

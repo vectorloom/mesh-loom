@@ -111,6 +111,8 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new OpenApiInfo { Title = "Orders.Api", Version = "v1" });
+    // X-Internal-Api-Key, advertised only on the InternalService endpoints.
+    options.AddInternalApiKeySecurity();
     options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Type = SecuritySchemeType.Http,
@@ -135,6 +137,17 @@ builder.Services.AddHealthChecks()
     .AddServiceBusQueueCheck("order-placed-trigger", tags: ["ready"]);
 
 var app = builder.Build();
+
+// Fail fast on a missing connection string rather than at the first query. Checked on
+// app.Configuration after Build() so WebApplicationFactory's test overrides are visible. No
+// credentials are committed: docker-compose builds this from infra/.env, and a local run takes
+// it from user-secrets (see README, "Required secrets").
+if (string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("OrdersDb")))
+{
+    throw new InvalidOperationException(
+        "ConnectionStrings:OrdersDb is not configured. For a local run: dotnet user-secrets set \"ConnectionStrings:OrdersDb\" \"<connection string>\" --project services/orders-api/src/Orders.Api. " +
+        "In docker-compose it comes from infra/.env (see infra/.env.example).");
+}
 
 app.UseExceptionHandler(exceptionHandlerApp =>
 {

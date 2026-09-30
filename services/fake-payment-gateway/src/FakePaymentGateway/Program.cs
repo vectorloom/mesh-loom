@@ -36,6 +36,8 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo { Title = "FakePaymentGateway", Version = "v1" });
+    // X-Internal-Api-Key, advertised only on the InternalService endpoints.
+    options.AddInternalApiKeySecurity();
 });
 
 builder.Services.AddHealthChecks();

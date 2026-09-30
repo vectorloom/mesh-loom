@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -45,6 +45,12 @@
     <Content Include="..\..\..\..\infra\servicebus-config\Config.json" Link="servicebus-config\Config.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Pinned container image tags, shared with the other services' fixtures and kept in step
+         with infra/docker-compose.yml. -->
+    <Compile Include="..\..\..\shared-building-blocks\tests\TestImages.cs" Link="TestImages.cs" />
   </ItemGroup>
 
   <ItemGroup>

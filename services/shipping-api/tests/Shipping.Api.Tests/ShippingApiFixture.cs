@@ -1,13 +1,14 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using MeshLoom.Testing;
 using Testcontainers.MsSql;
 
 namespace Shipping.Api.Tests;
 
 public class ShippingApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    private readonly MsSqlContainer _sqlContainer = new MsSqlBuilder().Build();
+    private readonly MsSqlContainer _sqlContainer = new MsSqlBuilder(TestImages.MsSql).Build();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {

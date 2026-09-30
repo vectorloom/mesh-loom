@@ -41,12 +41,25 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo { Title = "Shipping.Api", Version = "v1" });
+    // X-Internal-Api-Key, advertised only on the InternalService endpoints.
+    options.AddInternalApiKeySecurity();
 });
 
 builder.Services.AddHealthChecks()
     .AddDbContextCheck<ShippingDbContext>(name: "sql-server", tags: ["ready"]);
 
 var app = builder.Build();
+
+// Fail fast on a missing connection string rather than at the first query. Checked on
+// app.Configuration after Build() so WebApplicationFactory's test overrides are visible. No
+// credentials are committed: docker-compose builds this from infra/.env, and a local run takes
+// it from user-secrets (see README, "Required secrets").
+if (string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("ShippingDb")))
+{
+    throw new InvalidOperationException(
+        "ConnectionStrings:ShippingDb is not configured. For a local run: dotnet user-secrets set \"ConnectionStrings:ShippingDb\" \"<connection string>\" --project services/shipping-api/src/Shipping.Api. " +
+        "In docker-compose it comes from infra/.env (see infra/.env.example).");
+}
 
 app.UseExceptionHandler(exceptionHandlerApp =>
 {

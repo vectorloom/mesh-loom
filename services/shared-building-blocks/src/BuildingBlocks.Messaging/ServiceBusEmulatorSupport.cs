@@ -4,12 +4,11 @@ namespace BuildingBlocks.Messaging;
 /// MassTransit v8 has no built-in Azure Service Bus emulator mode (that shipped in v9, a paid
 /// release -- MassTransit/MassTransit#5689). <see cref="ServiceBusBusConfiguratorExtensions.UseServiceBusEmulatorHost"/>
 /// instead uses the custom-clients Host(uri, ServiceBusClient, ServiceBusAdministrationClient)
-/// overload with a client per connection string. Note the emulator does NOT implement the
-/// management API: its HTTP port (5300) serves /health only and answers every other path with a
-/// generic Atom feed, so the administration client cannot actually query or create entities
-/// (verified against GetQueueAsync). Entities must be pre-provisioned via
-/// infra/servicebus-config/Config.json. Both directions are verified against the emulator (see
-/// docs/architecture.md section 2a): the send path (order POST -> outbox -> queue) and the
+/// overload with a client per connection string; the administration client talks to the
+/// emulator's HTTP port (5300), whose management API works on the pinned 2.0.1 image. Queues are
+/// still pre-declared in infra/servicebus-config/Config.json as the reviewable source of truth
+/// (docs/architecture.md section 2a). Both directions are verified against the emulator: the
+/// send path (order POST -> outbox -> queue) and the
 /// receive path (a consumer on a pre-provisioned queue starts and consumes a message). The
 /// emulator also enforces a 1-hour ceiling on entity time-to-live/auto-delete, far below
 /// MassTransit's defaults (366 days), so any queue MassTransit tries to verify is rejected until

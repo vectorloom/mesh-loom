@@ -7,12 +7,11 @@ namespace BuildingBlocks.Messaging;
 /// <summary>
 /// Readiness actually checks Service Bus connectivity, not just that the process is up -- per
 /// docs/coding-standards.md ("/health/ready ... actually checks its DB and Service Bus
-/// connectivity"). Opens an AMQP sender link to the given queue: the emulator's HTTP port (5300)
-/// does not implement the management API (every path answers with the same Atom "Publicly
-/// Listed Services" feed) and its AMQP endpoint has no $management node, so neither
-/// ServiceBusAdministrationClient nor PeekMessage can be used. CreateMessageBatchAsync forces the
-/// link open without sending or locking anything, which proves the connection works and the
-/// Config.json queue exists.
+/// connectivity"). Opens an AMQP sender link to the given queue: CreateMessageBatchAsync forces
+/// the link open without sending or locking anything, which proves the data-plane connection the
+/// service actually uses works and the Config.json queue exists. (Written when the emulator's
+/// management API was believed not to work; it does on 2.0.1 -- docs/architecture.md section 2a --
+/// but the data-plane check remains the more relevant one.)
 /// </summary>
 public class ServiceBusHealthCheck(ServiceBusClient client, string queueName) : IHealthCheck
 {

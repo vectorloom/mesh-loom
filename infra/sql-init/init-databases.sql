@@ -2,8 +2,12 @@
 -- per docs/coding-standards.md ("Database per service, for real"): every service connects
 -- with its own login, scoped to db_owner on its own database only — never the sa account.
 -- Run once against the shared sqlserver container by the one-shot sql-init service in
--- infra/docker-compose.yml. Passwords here are local-only demo defaults (see README), not
--- real secrets — the same convention docker-compose.yml already uses for MSSQL_SA_PASSWORD.
+-- infra/docker-compose.yml. The login passwords are sqlcmd scripting variables
+-- (ORDERS_SVC_PASSWORD etc., referenced below in sqlcmd variable syntax), passed by the
+-- sql-init service with -v from the gitignored infra/.env -- no password literal lives in
+-- this file (docs/coding-standards.md, "No secrets ... are ever committed"). A value must
+-- not contain a single quote (it's substituted inside a T-SQL string literal) or a semicolon
+-- (it's also embedded in each service's connection string).
 --
 -- CREATE DATABASE must be the only statement in its batch, and USE takes effect only for
 -- the batches that follow it, so this script is split into GO-separated batches rather
@@ -29,19 +33,19 @@ GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = 'inventory_svc')
 BEGIN
-    CREATE LOGIN inventory_svc WITH PASSWORD = 'Inv3ntory!Local', CHECK_POLICY = OFF;
+    CREATE LOGIN inventory_svc WITH PASSWORD = '$(INVENTORY_SVC_PASSWORD)', CHECK_POLICY = OFF;
 END;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = 'shipping_svc')
 BEGIN
-    CREATE LOGIN shipping_svc WITH PASSWORD = 'Sh1pping!Local', CHECK_POLICY = OFF;
+    CREATE LOGIN shipping_svc WITH PASSWORD = '$(SHIPPING_SVC_PASSWORD)', CHECK_POLICY = OFF;
 END;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = 'orders_svc')
 BEGIN
-    CREATE LOGIN orders_svc WITH PASSWORD = 'Ord3rs!Local', CHECK_POLICY = OFF;
+    CREATE LOGIN orders_svc WITH PASSWORD = '$(ORDERS_SVC_PASSWORD)', CHECK_POLICY = OFF;
 END;
 GO
 

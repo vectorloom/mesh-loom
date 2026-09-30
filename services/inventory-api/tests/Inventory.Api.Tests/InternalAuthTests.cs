@@ -37,6 +37,18 @@ public class InternalAuthTests(InventoryApiFixture fixture)
     }
 
     [Fact]
+    public async Task Swagger_AdvertisesInternalKey_OnlyOnReservationEndpoints()
+    {
+        var json = await fixture.CreateClient().GetStringAsync("/swagger/v1/swagger.json");
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        var paths = document.RootElement.GetProperty("paths");
+
+        Assert.True(paths.GetProperty("/v1/reservations").GetProperty("post").TryGetProperty("security", out _));
+        Assert.True(paths.GetProperty("/v1/reservations/{id}/release").GetProperty("post").TryGetProperty("security", out _));
+        Assert.False(paths.GetProperty("/v1/products").GetProperty("get").TryGetProperty("security", out _));
+    }
+
+    [Fact]
     public async Task ProductCatalog_StaysOpenWithoutKey()
     {
         var client = fixture.CreateClient();

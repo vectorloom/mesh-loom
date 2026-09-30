@@ -12,4 +12,11 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Only for InternalApiKeySwaggerExtensions. PrivateAssets="all" keeps Swashbuckle from
+         flowing to every consumer (the workers have no Swagger): the five APIs that call the
+         extension already reference Swashbuckle themselves, and nothing else ever loads it. -->
+    <PackageReference Include="Swashbuckle.AspNetCore" PrivateAssets="all" />
+  </ItemGroup>
+
 </Project>
