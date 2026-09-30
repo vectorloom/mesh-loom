@@ -27,6 +27,7 @@ public class InventoryApiFixture : WebApplicationFactory<Program>, IAsyncLifetim
             configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:InventoryDb"] = _sqlContainer.GetConnectionString(),
+                ["InternalAuth:ApiKey"] = InternalApiKey,
             });
         });
     }
@@ -39,6 +40,19 @@ public class InventoryApiFixture : WebApplicationFactory<Program>, IAsyncLifetim
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
         return await action(db);
+    }
+
+    /// <summary>Test-only value for InternalAuth:ApiKey (the real one comes from user-secrets or
+    /// infra/.env and is never committed).</summary>
+    public const string InternalApiKey = "inventory-api-tests-internal-key";
+
+    /// <summary>An HttpClient carrying X-Internal-Api-Key, the way the Processing-layer workers
+    /// call this service's state-changing endpoints.</summary>
+    public HttpClient CreateInternalClient()
+    {
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, InternalApiKey);
+        return client;
     }
 
     public string ConnectionString => _sqlContainer.GetConnectionString();

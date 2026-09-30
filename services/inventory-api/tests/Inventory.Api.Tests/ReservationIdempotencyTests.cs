@@ -34,7 +34,7 @@ public class ReservationIdempotencyTests(InventoryApiFixture fixture)
             return await db.SaveChangesAsync();
         });
 
-        var client = fixture.CreateClient();
+        var client = fixture.CreateInternalClient();
         var request = new ReserveStockRequest(orderId, [new ReservationLineRequest(productId, 3)]);
 
         var firstResponse = await client.PostAsJsonAsync("/v1/reservations", request);
@@ -75,7 +75,7 @@ public class ReservationIdempotencyTests(InventoryApiFixture fixture)
             return await db.SaveChangesAsync();
         });
 
-        var client = fixture.CreateClient();
+        var client = fixture.CreateInternalClient();
         var request = new ReserveStockRequest(orderId, [new ReservationLineRequest(productId, 5)]);
 
         var firstResponse = await client.PostAsJsonAsync("/v1/reservations", request);
@@ -115,7 +115,7 @@ public class ReservationIdempotencyTests(InventoryApiFixture fixture)
             return await db.SaveChangesAsync();
         });
 
-        var client = fixture.CreateClient();
+        var client = fixture.CreateInternalClient();
         var reserveResponse = await client.PostAsJsonAsync("/v1/reservations", new ReserveStockRequest(orderId, [new ReservationLineRequest(productId, 4)]));
         var reservation = await reserveResponse.Content.ReadFromJsonAsync<ReservationResult>();
 

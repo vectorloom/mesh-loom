@@ -15,7 +15,7 @@ public class ShipmentIdempotencyTests(ShippingApiFixture fixture)
     [Fact]
     public async Task CreatingTwiceWithSameOrderId_ReturnsSameShipment()
     {
-        var client = fixture.CreateClient();
+        var client = fixture.CreateInternalClient();
         var request = new CreateShipmentRequest(Guid.NewGuid(), "Ada Lovelace", "1 Analytical Engine Way");
 
         var firstResponse = await client.PostAsJsonAsync("/v1/shipments", request);

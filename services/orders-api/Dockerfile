@@ -12,10 +12,14 @@ COPY services/orders-api/src/Orders.Api/Orders.Api.csproj services/orders-api/sr
 COPY services/orders-api/src/Orders.Domain/Orders.Domain.csproj services/orders-api/src/Orders.Domain/
 COPY services/orders-api/src/Orders.Contracts/Orders.Contracts.csproj services/orders-api/src/Orders.Contracts/
 COPY services/orders-api/src/Orders.Infrastructure/Orders.Infrastructure.csproj services/orders-api/src/Orders.Infrastructure/
+COPY services/shared-building-blocks/src/BuildingBlocks.Messaging/BuildingBlocks.Messaging.csproj services/shared-building-blocks/src/BuildingBlocks.Messaging/
+COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/BuildingBlocks.ServiceAuth.csproj services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/Integration.EventBus/Integration.EventBus.csproj services/shared-building-blocks/src/Integration.EventBus/
 RUN dotnet restore services/orders-api/src/Orders.Api/Orders.Api.csproj
 
 COPY services/orders-api/src/ services/orders-api/src/
+COPY services/shared-building-blocks/src/BuildingBlocks.Messaging/ services/shared-building-blocks/src/BuildingBlocks.Messaging/
+COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/Integration.EventBus/ services/shared-building-blocks/src/Integration.EventBus/
 RUN dotnet publish services/orders-api/src/Orders.Api/Orders.Api.csproj -c Release -o /app
 

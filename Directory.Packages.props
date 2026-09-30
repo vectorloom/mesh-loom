@@ -16,7 +16,7 @@
     <PackageVersion Include="Azure.Messaging.EventGrid" Version="5.0.0" />
     <!-- 7.20.1+ required: the Azure Service Bus emulator's ServiceBusAdministrationClient support
          (used by MassTransit's Host(uri, client, adminClient) overload — see
-         Orders.Api/ServiceBus/ServiceBusBusConfigurator.cs) needs this SDK version or newer. -->
+         BuildingBlocks.Messaging/ServiceBusBusConfiguratorExtensions.cs) needs this SDK version or newer. -->
     <PackageVersion Include="Azure.Messaging.ServiceBus" Version="7.20.2" />
     <PackageVersion Include="Azure.Monitor.OpenTelemetry.Exporter" Version="1.7.0" />
     <PackageVersion Include="coverlet.collector" Version="6.0.4" />

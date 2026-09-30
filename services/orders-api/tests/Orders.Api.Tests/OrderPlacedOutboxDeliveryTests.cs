@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using Azure.Messaging.ServiceBus;
 using Orders.Contracts;
 
 namespace Orders.Api.Tests;
@@ -23,7 +22,9 @@ public class OrderPlacedOutboxDeliveryTests(OrdersApiFixture fixture)
 
         var request = new CreateOrderRequest(
             $"customer-{Guid.NewGuid():N}",
-            [new CreateOrderLineItemRequest(Guid.NewGuid(), 3, 25.00m)]);
+            [new CreateOrderLineItemRequest(Guid.NewGuid(), 3, 25.00m)],
+            TestOrderData.PaymentMethodToken,
+            TestOrderData.Shipping);
 
         var response = await client.PostAsJsonAsync("/v1/orders", request);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -39,12 +40,8 @@ public class OrderPlacedOutboxDeliveryTests(OrdersApiFixture fixture)
         Assert.Equal(created.OrderId, fetched!.OrderId);
 
         // Service Bus leg: a message lands on order-placed-trigger via MassTransit's outbox.
-        await using var serviceBusClient = new ServiceBusClient(fixture.ServiceBusConnectionString);
-        var receiver = serviceBusClient.CreateReceiver("order-placed-trigger");
-        var message = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(30));
+        var message = await fixture.ReceiveFromOrderPlacedTriggerAsync(created.OrderId.ToString(), TimeSpan.FromSeconds(30));
         Assert.NotNull(message);
-        Assert.Contains(created.OrderId.ToString(), message!.Body.ToString());
-        await receiver.CompleteMessageAsync(message);
 
         // Event Grid leg: EventGridOutboxDispatcher's next poll cycle delivers to the webhook.
         var cloudEvent = await fixture.WebhookReceiver.WaitForOrderEventAsync(created.OrderId, TimeSpan.FromSeconds(30));

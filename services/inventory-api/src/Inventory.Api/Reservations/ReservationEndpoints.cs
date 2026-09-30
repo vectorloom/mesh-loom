@@ -1,3 +1,4 @@
+using BuildingBlocks.ServiceAuth;
 using FluentValidation;
 using Inventory.Contracts;
 
@@ -31,6 +32,8 @@ public static class ReservationEndpoints
                 _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError),
             };
         })
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
         .WithName("ReserveStock")
         .WithSummary("Reserve stock for an order. Idempotent, keyed by OrderId.")
         .Produces<ReservationResult>()
@@ -54,6 +57,8 @@ public static class ReservationEndpoints
                 _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError),
             };
         })
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
         .WithName("ReleaseReservation")
         .WithSummary("Release a reservation, restoring its stock. Idempotent — releasing an already-released reservation is a no-op.")
         .Produces<ReservationResult>()

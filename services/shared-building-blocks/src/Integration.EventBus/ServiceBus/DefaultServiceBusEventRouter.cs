@@ -3,18 +3,18 @@ using Integration.EventBus.Events;
 namespace Integration.EventBus.ServiceBus;
 
 /// <summary>
-/// The routing table docs/architecture.md section 2 describes: OrderPlaced fans out to the
-/// saga's reliable start signal (order-placed-trigger) plus all three command queues in one
-/// shot, since nothing orchestrates them yet (that lands in Milestone 3+, at which point the
-/// command queues move behind the saga instead of being fanned out directly). OrderCancelled
-/// only needs the saga trigger — there's no independent payment/inventory/shipping action to
-/// take on cancellation alone.
+/// The routing table docs/architecture.md section 2 describes. As of Milestone 3a, OrderPlaced
+/// goes ONLY to order-placed-trigger: the Inventory -> payment-queue -> shipping-queue chain is
+/// driven step by step by the workers (Milestone 3c/3d) sending explicit command messages once
+/// the previous step succeeds, not by fanning the event out to every command queue at once
+/// (which would let payment and shipping run before stock is reserved). OrderCancelled likewise
+/// only needs the trigger queue.
 /// </summary>
 public sealed class DefaultServiceBusEventRouter : IServiceBusEventRouter
 {
     public IReadOnlyCollection<string> GetQueueNames(IIntegrationEvent @event) => @event switch
     {
-        OrderPlaced => ["order-placed-trigger", "payment-queue", "inventory-queue", "shipping-queue"],
+        OrderPlaced => ["order-placed-trigger"],
         OrderCancelled => ["order-placed-trigger"],
         _ => throw new NotSupportedException(
             $"No Service Bus routing configured for event type '{@event.GetType().Name}'."),

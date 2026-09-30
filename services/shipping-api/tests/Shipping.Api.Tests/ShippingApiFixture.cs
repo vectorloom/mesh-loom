@@ -17,8 +17,22 @@ public class ShippingApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
             configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:ShippingDb"] = _sqlContainer.GetConnectionString(),
+                ["InternalAuth:ApiKey"] = InternalApiKey,
             });
         });
+    }
+
+    /// <summary>Test-only value for InternalAuth:ApiKey (the real one comes from user-secrets or
+    /// infra/.env and is never committed).</summary>
+    public const string InternalApiKey = "shipping-api-tests-internal-key";
+
+    /// <summary>An HttpClient carrying X-Internal-Api-Key, the way the Processing-layer workers
+    /// call this service's state-changing endpoints.</summary>
+    public HttpClient CreateInternalClient()
+    {
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, InternalApiKey);
+        return client;
     }
 
     async Task IAsyncLifetime.InitializeAsync()

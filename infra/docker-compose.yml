@@ -58,7 +58,7 @@ services:
       # ServiceBusAdministrationClient calls (e.g. GetQueueAsync) get the same generic Atom
       # "Publicly Listed Services" feed back for every path and fail to parse it, and AMQP
       # peek fails too (no $management node). Don't rely on either; see
-      # services/orders-api/src/Orders.Api/ServiceBus/ServiceBusEmulatorSupport.cs.
+      # services/shared-building-blocks/src/BuildingBlocks.Messaging/ServiceBusEmulatorSupport.cs.
       EMULATOR_HTTP_PORT: "5300"
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
@@ -108,6 +108,9 @@ services:
       - "18889:18889"
 
   # --- Enterprise Systems layer (Milestone 1) ---
+  # Every service that exposes or calls internal (worker-facing) endpoints gets the shared
+  # InternalAuth__ApiKey from INTERNAL_API_KEY in the gitignored infra/.env (see .env.example);
+  # compose refuses to start without it rather than running those endpoints unprotected.
   # Every service below builds with the repo root as context (see
   # docs/coding-standards.md, "Docker build context") since each Dockerfile reaches
   # outside its own services/<name> folder for Directory.Build.props/Directory.Packages.props
@@ -126,6 +129,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5101:8080"
     healthcheck:
@@ -148,6 +152,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5102:8080"
     healthcheck:
@@ -182,6 +187,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5104:8080"
     healthcheck:
@@ -199,6 +205,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5105:8080"
     healthcheck:
@@ -226,6 +233,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       EventGrid__Endpoint: "http://eventgridemulator:6500/order-events/api/events"

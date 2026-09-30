@@ -41,7 +41,7 @@ public class CompositeIntegrationEventBusTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task PublishAsync_SendsOrderPlacedToAllFourServiceBusQueues_AndEnqueuesOneEventGridOutboxRow()
+    public async Task PublishAsync_SendsOrderPlacedToTheTriggerQueue_AndEnqueuesOneEventGridOutboxRow()
     {
         using var scope = _provider.CreateScope();
         var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
@@ -56,16 +56,11 @@ public class CompositeIntegrationEventBusTests : IAsyncLifetime
 
         await bus.PublishAsync(orderPlaced, _harness.CancellationToken);
 
-        // PublishAsync has already completed (all four Send calls awaited inside it), so the
+        // PublishAsync has already completed (every Send call awaited inside it), so the
         // synchronous snapshot is sufficient here -- no need for the live-tailing SelectAsync,
         // which waits for messages and would hang since nothing else is going to be sent.
-        var sent = _harness.Sent.Select<OrderPlaced>(_harness.CancellationToken).ToList();
-        Assert.Equal(4, sent.Count);
-
-        var destinations = sent.Select(s => s.Context.DestinationAddress!.AbsolutePath.TrimStart('/')).OrderBy(x => x).ToList();
-        Assert.Equal(
-            new[] { "inventory-queue", "order-placed-trigger", "payment-queue", "shipping-queue" }.OrderBy(x => x),
-            destinations);
+        var sent = Assert.Single(_harness.Sent.Select<OrderPlaced>(_harness.CancellationToken).ToList());
+        Assert.Equal("order-placed-trigger", sent.Context.DestinationAddress!.AbsolutePath.TrimStart('/'));
 
         var enqueued = Assert.Single(_eventGridWriter.Enqueued);
         Assert.Equal(orderPlaced.EventId, enqueued.EventId);

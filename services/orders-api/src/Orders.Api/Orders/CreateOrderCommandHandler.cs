@@ -6,7 +6,10 @@ using Orders.Infrastructure;
 
 namespace Orders.Api.Orders;
 
-public class CreateOrderCommandHandler(OrdersDbContext db, Integration.EventBus.IIntegrationEventBus eventBus)
+public class CreateOrderCommandHandler(
+    OrdersDbContext db,
+    Integration.EventBus.IIntegrationEventBus eventBus,
+    ILogger<CreateOrderCommandHandler> logger)
     : IRequestHandler<CreateOrderCommand, OrderResponse>
 {
     public async Task<OrderResponse> Handle(CreateOrderCommand command, CancellationToken cancellationToken)
@@ -19,6 +22,9 @@ public class CreateOrderCommandHandler(OrdersDbContext db, Integration.EventBus.
             CustomerId = request.CustomerId,
             Status = OrderStatus.Pending,
             CreatedAt = DateTimeOffset.UtcNow,
+            PaymentMethodToken = request.PaymentMethodToken,
+            RecipientName = request.Shipping.RecipientName,
+            ShippingAddress = request.Shipping.Address,
             Lines = request.Items.Select(item => new OrderLineItem
             {
                 Id = Guid.NewGuid(),
@@ -37,7 +43,10 @@ public class CreateOrderCommandHandler(OrdersDbContext db, Integration.EventBus.
             order.Id,
             order.CustomerId,
             order.TotalAmount,
-            order.Lines.Select(line => new OrderPlacedLineItem(line.ProductId, line.Quantity, line.UnitPrice)).ToList());
+            order.Lines.Select(line => new OrderPlacedLineItem(line.ProductId, line.Quantity, line.UnitPrice)).ToList(),
+            order.PaymentMethodToken,
+            order.RecipientName,
+            order.ShippingAddress);
 
         // Enqueues into both outboxes (MassTransit's for Service Bus, EventGridOutboxMessages for
         // Event Grid) without touching the network -- the single SaveChangesAsync below commits
@@ -46,6 +55,13 @@ public class CreateOrderCommandHandler(OrdersDbContext db, Integration.EventBus.
         await eventBus.PublishAsync(orderPlaced, cancellationToken);
 
         await db.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation(
+            "Order {OrderId} placed for customer {CustomerId}: {TotalAmount}, payment method {MaskedPaymentMethodToken}.",
+            order.Id,
+            order.CustomerId,
+            order.TotalAmount,
+            PaymentMethodTokenMasking.Mask(order.PaymentMethodToken));
 
         return OrderMapping.ToResponse(order);
     }

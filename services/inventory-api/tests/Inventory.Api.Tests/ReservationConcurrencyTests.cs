@@ -38,7 +38,7 @@ public class ReservationConcurrencyTests(InventoryApiFixture fixture)
             return await db.SaveChangesAsync();
         });
 
-        var client = fixture.CreateClient();
+        var client = fixture.CreateInternalClient();
         var reserveResponse = await client.PostAsJsonAsync(
             "/v1/reservations",
             new Inventory.Contracts.ReserveStockRequest(orderId, [new Inventory.Contracts.ReservationLineRequest(productId, 2)]));

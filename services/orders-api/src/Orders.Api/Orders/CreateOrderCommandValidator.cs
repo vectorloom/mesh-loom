@@ -6,10 +6,15 @@ namespace Orders.Api.Orders;
 /// Registered for CreateOrderCommand (the MediatR pipeline behavior validates the command that
 /// flows through the pipeline), but its rules operate on the wrapped Orders.Contracts request
 /// DTO per docs/build-instructions.md ("FluentValidation validator for CreateOrderCommand
-/// (operating on the Orders.Contracts request DTO)").
+/// (operating on the Orders.Contracts request DTO)"). Max lengths match the column sizes in
+/// OrdersDbContext.
 /// </summary>
 public class CreateOrderCommandValidator : AbstractValidator<CreateOrderCommand>
 {
+    public const int PaymentMethodTokenMaxLength = 64;
+    public const int RecipientNameMaxLength = 200;
+    public const int ShippingAddressMaxLength = 500;
+
     public CreateOrderCommandValidator()
     {
         RuleFor(c => c.Request.CustomerId).NotEmpty();
@@ -24,5 +29,17 @@ public class CreateOrderCommandValidator : AbstractValidator<CreateOrderCommand>
             item.RuleFor(i => i.Quantity).GreaterThan(0);
             item.RuleFor(i => i.UnitPrice).GreaterThan(0);
         });
+
+        RuleFor(c => c.Request.PaymentMethodToken)
+            .NotEmpty()
+            .MaximumLength(PaymentMethodTokenMaxLength);
+
+        RuleFor(c => c.Request.Shipping)
+            .NotNull()
+            .ChildRules(shipping =>
+            {
+                shipping.RuleFor(s => s.RecipientName).NotEmpty().MaximumLength(RecipientNameMaxLength);
+                shipping.RuleFor(s => s.Address).NotEmpty().MaximumLength(ShippingAddressMaxLength);
+            });
     }
 }

@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using Azure.Messaging.ServiceBus;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Microsoft.AspNetCore.Hosting;
@@ -30,6 +31,10 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         .WithConfig(Path.Combine(AppContext.BaseDirectory, "servicebus-config", "Config.json"))
         .Build();
 
+    /// <summary>Test-only value for InternalAuth:ApiKey (the real one comes from user-secrets or
+    /// infra/.env and is never committed).</summary>
+    public const string InternalApiKey = "orders-api-tests-internal-key";
+
     private IContainer _eventGridContainer = null!;
     private string _eventGridConfigPath = null!;
 
@@ -51,6 +56,7 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
                 ["ServiceBus:AdminConnectionString"] = _serviceBusContainer.GetHttpConnectionString(),
                 ["EventGrid:Endpoint"] = $"http://localhost:{_eventGridContainer.GetMappedPublicPort(6500)}/order-events/api/events",
                 ["EventGrid:AccessKey"] = "test-key",
+                ["InternalAuth:ApiKey"] = InternalApiKey,
                 ["Serilog:MinimumLevel:Override:MassTransit"] = "Debug",
             });
         });
@@ -89,6 +95,47 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         return client;
     }
 
+    /// <summary>
+    /// Receives from order-placed-trigger until a message whose body contains
+    /// <paramref name="expectedBodyFragment"/> arrives, completing it and every other message
+    /// along the way. Every test in the collection that places an order leaves an OrderPlaced on
+    /// this shared queue, so "the next message" is not necessarily the one a test just caused.
+    /// Returns null if none matches within <paramref name="timeout"/>.
+    /// </summary>
+    public async Task<ServiceBusReceivedMessage?> ReceiveFromOrderPlacedTriggerAsync(string expectedBodyFragment, TimeSpan timeout)
+    {
+        await using var client = new ServiceBusClient(ServiceBusConnectionString);
+        await using var receiver = client.CreateReceiver("order-placed-trigger");
+
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            var message = await receiver.ReceiveMessageAsync(deadline - DateTime.UtcNow);
+            if (message is null)
+            {
+                break;
+            }
+
+            await receiver.CompleteMessageAsync(message);
+            if (message.Body.ToString().Contains(expectedBodyFragment))
+            {
+                return message;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>An HttpClient that authenticates the way the Processing-layer workers do, with
+    /// the X-Internal-Api-Key header -- the /v1/internal route group requires the
+    /// "InternalService" policy, not a partner token.</summary>
+    public HttpClient CreateInternalClient()
+    {
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, InternalApiKey);
+        return client;
+    }
+
     /// <summary>Stops the Event Grid emulator container to simulate an outage -- used by the
     /// outbox-retry test. The Service Bus leg is entirely independent, so it is unaffected.</summary>
     public Task StopEventGridAsync() => _eventGridContainer.StopAsync();
@@ -110,8 +157,12 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
             }
             """);
 
+        // A fixed (but free) host port rather than assignRandomHostPort: EventGridOutboxRetryTests
+        // stops and restarts this container, and Docker would otherwise hand the restarted
+        // container a new random port that the app's already-built EventGridPublisherClient
+        // doesn't know about.
         _eventGridContainer = new ContainerBuilder("workleap/eventgridemulator:latest")
-            .WithPortBinding(6500, assignRandomHostPort: true)
+            .WithPortBinding(GetFreeTcpPort(), 6500)
             .WithBindMount(_eventGridConfigPath, "/app/appsettings.json")
             .WithWaitStrategy(Wait.ForUnixContainer().UntilExternalTcpPortIsAvailable(6500))
             .Build();
@@ -120,6 +171,15 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
             _sqlContainer.StartAsync(),
             _serviceBusContainer.StartAsync(),
             _eventGridContainer.StartAsync());
+    }
+
+    private static int GetFreeTcpPort()
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
     }
 
     async Task IAsyncLifetime.DisposeAsync()

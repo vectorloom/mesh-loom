@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using BuildingBlocks.ServiceAuth;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
@@ -32,6 +33,10 @@ builder.Services.AddApiVersioning(options =>
     options.ReportApiVersions = true;
 });
 
+// State-changing endpoints the Processing-layer workers call require the InternalService policy
+// (X-Internal-Api-Key); read endpoints stay open for the Storefront.
+builder.Services.AddInternalServiceAuth();
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -56,6 +61,9 @@ app.UseSwagger();
 app.UseSwaggerUI(options => options.SwaggerEndpoint("/swagger/v1/swagger.json", "Shipping.Api v1"));
 
 app.UseHttpsRedirection();
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
 {

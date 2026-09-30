@@ -8,15 +8,15 @@ public class DefaultServiceBusEventRouterTests
     private readonly DefaultServiceBusEventRouter _router = new();
 
     [Fact]
-    public void OrderPlaced_RoutesToTriggerAndAllThreeCommandQueues()
+    public void OrderPlaced_RoutesToTriggerQueueOnly()
     {
+        // The command queues are driven by the workers step by step (Milestone 3c/3d), not by
+        // fanning OrderPlaced out to all of them at once.
         var orderPlaced = new OrderPlaced(Guid.NewGuid(), DateTimeOffset.UtcNow, Guid.NewGuid(), "customer-1", 42m, []);
 
         var queues = _router.GetQueueNames(orderPlaced);
 
-        Assert.Equal(
-            ["order-placed-trigger", "payment-queue", "inventory-queue", "shipping-queue"],
-            queues);
+        Assert.Equal(["order-placed-trigger"], queues);
     }
 
     [Fact]

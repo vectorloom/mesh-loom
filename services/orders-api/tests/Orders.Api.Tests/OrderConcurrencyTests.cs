@@ -42,10 +42,10 @@ public class OrderConcurrencyTests(OrdersApiFixture fixture)
         var orderA = await dbA.Orders.SingleAsync(o => o.Id == orderId);
         var orderB = await dbB.Orders.SingleAsync(o => o.Id == orderId);
 
-        orderA.UpdateStatus(OrderStatus.InventoryReserved);
+        orderA.TransitionTo(OrderStatus.InventoryReserved);
         await dbA.SaveChangesAsync();
 
-        orderB.UpdateStatus(OrderStatus.Failed);
+        orderB.TransitionTo(OrderStatus.Failed);
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => dbB.SaveChangesAsync());
 
         var finalStatus = await fixture.WithDbContextAsync(async db =>

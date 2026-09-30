@@ -6,9 +6,11 @@ COPY Directory.Build.props Directory.Packages.props global.json ./
 
 COPY services/fake-shipping-carrier/src/FakeShippingCarrier/FakeShippingCarrier.csproj services/fake-shipping-carrier/src/FakeShippingCarrier/
 COPY services/fake-shipping-carrier/src/FakeShippingCarrier.Contracts/FakeShippingCarrier.Contracts.csproj services/fake-shipping-carrier/src/FakeShippingCarrier.Contracts/
+COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/BuildingBlocks.ServiceAuth.csproj services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 RUN dotnet restore services/fake-shipping-carrier/src/FakeShippingCarrier/FakeShippingCarrier.csproj
 
 COPY services/fake-shipping-carrier/src/ services/fake-shipping-carrier/src/
+COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 RUN dotnet publish services/fake-shipping-carrier/src/FakeShippingCarrier/FakeShippingCarrier.csproj -c Release -o /app
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

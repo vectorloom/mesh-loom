@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using Azure.Messaging.ServiceBus;
 using Orders.Contracts;
 
 namespace Orders.Api.Tests;
@@ -26,7 +25,9 @@ public class EventGridOutboxRetryTests(OrdersApiFixture fixture)
             var client = await fixture.CreateAuthorizedClientAsync();
             var request = new CreateOrderRequest(
                 $"customer-{Guid.NewGuid():N}",
-                [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 42.00m)]);
+                [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 42.00m)],
+                TestOrderData.PaymentMethodToken,
+                TestOrderData.Shipping);
 
             var response = await client.PostAsJsonAsync("/v1/orders", request);
             Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -38,12 +39,8 @@ public class EventGridOutboxRetryTests(OrdersApiFixture fixture)
             Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
 
             // The Service Bus leg is entirely unaffected by the Event Grid outage.
-            await using var serviceBusClient = new ServiceBusClient(fixture.ServiceBusConnectionString);
-            var receiver = serviceBusClient.CreateReceiver("order-placed-trigger");
-            var message = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(30));
+            var message = await fixture.ReceiveFromOrderPlacedTriggerAsync(created.OrderId.ToString(), TimeSpan.FromSeconds(30));
             Assert.NotNull(message);
-            Assert.Contains(created.OrderId.ToString(), message!.Body.ToString());
-            await receiver.CompleteMessageAsync(message);
 
             // Give the dispatcher a couple of failed poll cycles against the stopped emulator
             // before bringing it back -- this is the "failing" half of "failing/retrying".

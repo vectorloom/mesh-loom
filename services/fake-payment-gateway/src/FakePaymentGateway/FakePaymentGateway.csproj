@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -7,6 +7,7 @@
     <!-- Single hand-registered "v1" Swagger doc; no per-version auto-discovery,
          so the Asp.Versioning ApiExplorer integration is intentionally unused. -->
     <NoWarn>$(NoWarn);AV0021</NoWarn>
+    <UserSecretsId>ffe28d2b-288e-480c-a714-73821c7d6362</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\FakePaymentGateway.Contracts\FakePaymentGateway.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\shared-building-blocks\src\BuildingBlocks.ServiceAuth\BuildingBlocks.ServiceAuth.csproj" />
   </ItemGroup>
 
 </Project>

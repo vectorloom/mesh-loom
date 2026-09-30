@@ -1,3 +1,4 @@
+using BuildingBlocks.ServiceAuth;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Shipping.Contracts;
@@ -24,6 +25,8 @@ public static class ShipmentEndpoints
             var response = await shipments.CreateAsync(request, cancellationToken);
             return Results.Ok(response);
         })
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
         .WithName("CreateShipment")
         .WithSummary("Create a shipment for an order. Idempotent, keyed by OrderId.")
         .Produces<ShipmentResponse>();

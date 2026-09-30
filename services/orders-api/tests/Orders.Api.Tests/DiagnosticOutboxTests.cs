@@ -17,13 +17,12 @@ public class DiagnosticOutboxTests(OrdersApiFixture fixture)
     {
         await using var client = new ServiceBusClient(fixture.ServiceBusConnectionString);
         var sender = client.CreateSender("order-placed-trigger");
-        await sender.SendMessageAsync(new ServiceBusMessage("raw-diagnostic-probe"));
+        var probe = $"raw-diagnostic-probe-{Guid.NewGuid():N}";
+        await sender.SendMessageAsync(new ServiceBusMessage(probe));
 
-        var receiver = client.CreateReceiver("order-placed-trigger");
-        var message = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(15));
+        var message = await fixture.ReceiveFromOrderPlacedTriggerAsync(probe, TimeSpan.FromSeconds(15));
         Assert.NotNull(message);
-        Assert.Equal("raw-diagnostic-probe", message!.Body.ToString());
-        await receiver.CompleteMessageAsync(message);
+        Assert.Equal(probe, message!.Body.ToString());
     }
 
     [Fact]
@@ -35,7 +34,9 @@ public class DiagnosticOutboxTests(OrdersApiFixture fixture)
         var summary = string.Join(" | ", report.Entries.Select(e =>
             $"{e.Key}={e.Value.Status} desc='{e.Value.Description}' data={string.Join(",", e.Value.Data.Select(d => $"{d.Key}={d.Value}"))} ex={e.Value.Exception?.Message}"));
 
-        throw new Exception($"OverallStatus={report.Status}; {summary}");
+        Assert.True(
+            report.Status == Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy,
+            $"OverallStatus={report.Status}; {summary}");
     }
 
     [Fact]
@@ -72,18 +73,36 @@ public class DiagnosticOutboxTests(OrdersApiFixture fixture)
     }
 
     [Fact]
-    public async Task Diagnose_OutboxMessageRowExists()
+    public async Task Diagnose_OrderPlacedOutboxMessageIsDelivered()
     {
         var client = await fixture.CreateAuthorizedClientAsync();
         var request = new CreateOrderRequest(
             $"customer-{Guid.NewGuid():N}",
-            [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 10.00m)]);
+            [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 10.00m)],
+            TestOrderData.PaymentMethodToken,
+            TestOrderData.Shipping);
 
         var response = await client.PostAsJsonAsync("/v1/orders", request);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var created = await response.Content.ReadFromJsonAsync<OrderResponse>();
 
-        await Task.Delay(TimeSpan.FromSeconds(20));
+        // The bus-outbox delivery service removes an OutboxMessage row once it's been sent, so the
+        // order's row disappearing is the signal that the Service Bus leg delivered it.
+        var orderId = created!.OrderId.ToString();
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        int pending;
+        do
+        {
+            pending = await fixture.WithDbContextAsync(db =>
+                db.Set<OutboxMessage>().CountAsync(m => m.Body.Contains(orderId)));
+            if (pending == 0)
+            {
+                break;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(1));
+        }
+        while (DateTime.UtcNow < deadline);
 
         var summary = await fixture.WithDbContextAsync(async db =>
         {
@@ -94,6 +113,6 @@ public class DiagnosticOutboxTests(OrdersApiFixture fixture)
             return $"messageCount={messageCount}; states=[{stateSummary}]";
         });
 
-        throw new Exception(summary);
+        Assert.True(pending == 0, $"Order {orderId} still has {pending} undelivered outbox message(s). {summary}");
     }
 }

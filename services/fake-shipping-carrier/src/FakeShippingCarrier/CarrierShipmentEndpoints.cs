@@ -1,3 +1,4 @@
+using BuildingBlocks.ServiceAuth;
 using FakeShippingCarrier.Contracts;
 using FluentValidation;
 
@@ -33,6 +34,8 @@ public static class CarrierShipmentEndpoints
             var result = carrier.Create(values.First()!, request);
             return Results.Ok(result);
         })
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
         .WithName("CreateCarrierShipment")
         .WithSummary("Book a carrier shipment. Idempotent via the Idempotency-Key header.")
         .Produces<CarrierShipmentResult>();

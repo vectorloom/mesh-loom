@@ -2,8 +2,8 @@ using System.Text;
 using Asp.Versioning;
 using Azure;
 using Azure.Messaging.EventGrid;
-using Azure.Messaging.ServiceBus;
-using Azure.Messaging.ServiceBus.Administration;
+using BuildingBlocks.Messaging;
+using BuildingBlocks.ServiceAuth;
 using FluentValidation;
 using Integration.EventBus;
 using Integration.EventBus.EventGrid;
@@ -15,8 +15,8 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Orders.Api.Auth;
 using Orders.Api.Orders;
-using Orders.Api.ServiceBus;
 using Orders.Api.Validation;
+using Orders.Domain;
 using Orders.Infrastructure;
 using Orders.Infrastructure.Outbox;
 using Serilog;
@@ -43,16 +43,10 @@ builder.Services.AddValidatorsFromAssemblyContaining<CreateOrderCommandValidator
 builder.Services.AddIntegrationEventBus();
 builder.Services.AddScoped<IEventGridOutboxWriter, EventGridOutboxDbWriter>();
 
-var serviceBusConnectionString = builder.Configuration["ServiceBus:ConnectionString"]
-    ?? throw new InvalidOperationException("ServiceBus:ConnectionString is not configured.");
-var serviceBusAdminConnectionString = builder.Configuration["ServiceBus:AdminConnectionString"]
-    ?? throw new InvalidOperationException("ServiceBus:AdminConnectionString is not configured.");
-
-// Shared with the MassTransit bus configuration below and with ServiceBusHealthCheck (readiness
-// actually checks Service Bus connectivity, not just that the process is up -- see
+// Shared with the MassTransit bus configuration below and with the Service Bus readiness check
+// (readiness actually checks Service Bus connectivity, not just that the process is up -- see
 // docs/coding-standards.md).
-builder.Services.AddSingleton(new ServiceBusClient(serviceBusConnectionString));
-builder.Services.AddSingleton(new ServiceBusAdministrationClient(serviceBusAdminConnectionString));
+builder.Services.AddServiceBusClients();
 
 builder.Services.AddMassTransit(x =>
 {
@@ -62,22 +56,18 @@ builder.Services.AddMassTransit(x =>
         o.UseBusOutbox();
     });
 
-    x.UsingAzureServiceBus((context, cfg) =>
-    {
-        ServiceBusEmulatorSupport.LowerEntityDefaultsForEmulator();
-
-        var serviceBusClient = context.GetRequiredService<ServiceBusClient>();
-        var adminClient = context.GetRequiredService<ServiceBusAdministrationClient>();
-
-        // hostAddress is just MassTransit's logical namespace identifier here, not a network
-        // target -- both clients above already carry the real connection details.
-        cfg.Host(new Uri("sb://servicebus-emulator"), serviceBusClient, adminClient);
-    });
+    x.UsingAzureServiceBus((context, cfg) => cfg.UseServiceBusEmulatorHost(context));
 });
 
-builder.Services.AddSingleton(new EventGridPublisherClient(
-    new Uri(builder.Configuration["EventGrid:Endpoint"] ?? throw new InvalidOperationException("EventGrid:Endpoint is not configured.")),
-    new AzureKeyCredential(builder.Configuration["EventGrid:AccessKey"] ?? "local-dev-key")));
+// Resolved lazily from the container's IConfiguration (not builder.Configuration) so
+// WebApplicationFactory's config overrides reach it -- see AddServiceBusClients' remarks.
+builder.Services.AddSingleton(sp =>
+{
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    return new EventGridPublisherClient(
+        new Uri(configuration["EventGrid:Endpoint"] ?? throw new InvalidOperationException("EventGrid:Endpoint is not configured.")),
+        new AzureKeyCredential(configuration["EventGrid:AccessKey"] ?? "local-dev-key"));
+});
 builder.Services.AddHostedService<EventGridOutboxDispatcher>();
 
 builder.Services.Configure<PartnerAuthOptions>(builder.Configuration.GetSection(PartnerAuthOptions.SectionName));
@@ -103,6 +93,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy("PartnerApi", policy => policy.RequireClaim("scope", "partner.orders"));
+
+// Worker-facing endpoints (/v1/internal/...): adds the InternalApiKey scheme and InternalService
+// policy alongside partner JwtBearer, which stays the default scheme.
+builder.Services.AddInternalServiceAuth();
 
 // Single hand-registered "v1" Swagger doc below -- no per-version auto-discovery
 // needed, so the ApiExplorer integration package is skipped (matches Inventory.Api).
@@ -138,7 +132,7 @@ builder.Services.AddSwaggerGen(options =>
 
 builder.Services.AddHealthChecks()
     .AddDbContextCheck<OrdersDbContext>(name: "sql-server", tags: ["ready"])
-    .AddCheck<ServiceBusHealthCheck>("service-bus", tags: ["ready"]);
+    .AddServiceBusQueueCheck("order-placed-trigger", tags: ["ready"]);
 
 var app = builder.Build();
 
@@ -156,6 +150,12 @@ app.UseExceptionHandler(exceptionHandlerApp =>
                     .GroupBy(e => e.PropertyName)
                     .ToDictionary(g => g.Key, g => g.Select(e => e.ErrorMessage).ToArray());
                 await Results.ValidationProblem(errors).ExecuteAsync(httpContext);
+                break;
+            case InvalidOrderStatusTransitionException transitionException:
+                await Results.Problem(
+                    statusCode: StatusCodes.Status422UnprocessableEntity,
+                    title: "Illegal order status transition.",
+                    detail: transitionException.Message).ExecuteAsync(httpContext);
                 break;
             case DbUpdateConcurrencyException:
                 await Results.Problem(
@@ -196,6 +196,13 @@ var apiVersionSet = app.NewApiVersionSet()
 
 var v1 = app.MapGroup("/v1").WithApiVersionSet(apiVersionSet);
 v1.MapOrderEndpoints().RequireAuthorization("PartnerApi");
+
+// Mapped off app, not nested under v1: MapOrderEndpoints returns the v1 group itself, so the
+// "PartnerApi" requirement above applies to everything under v1 -- workers have no partner token.
+app.MapGroup("/v1/internal")
+    .WithApiVersionSet(apiVersionSet)
+    .MapInternalOrderEndpoints()
+    .RequireAuthorization(InternalServiceAuthDefaults.PolicyName);
 
 if (app.Environment.IsDevelopment())
 {

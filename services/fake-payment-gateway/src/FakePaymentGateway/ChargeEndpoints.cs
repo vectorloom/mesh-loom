@@ -1,3 +1,4 @@
+using BuildingBlocks.ServiceAuth;
 using FakePaymentGateway.Contracts;
 using FluentValidation;
 
@@ -30,6 +31,8 @@ public static class ChargeEndpoints
             var result = gateway.Charge(idempotencyKey, request);
             return Results.Ok(result);
         })
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
         .WithName("CreateCharge")
         .WithSummary("Charge a card. Idempotent via the Idempotency-Key header, like Stripe.")
         .Produces<ChargeResult>();
@@ -50,6 +53,8 @@ public static class ChargeEndpoints
                 ? Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Charge not found.")
                 : Results.Ok(result);
         })
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
         .WithName("RefundCharge")
         .WithSummary("Refund a charge. Idempotent via the Idempotency-Key header.")
         .Produces<RefundResult>()

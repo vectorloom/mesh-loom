@@ -1,9 +1,18 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Unlike Integration.EventBus (transport-agnostic), this project IS the Service Bus hosting
+         concern: client registrations, the emulator Host(...) wiring, and the readiness check
+         shared by every Service Bus-connected service (Orders.Api now, the workers in 3c/3d). -->
+    <PackageReference Include="Azure.Messaging.ServiceBus" />
+    <PackageReference Include="MassTransit.Azure.ServiceBus.Core" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
+  </ItemGroup>
 
 </Project>

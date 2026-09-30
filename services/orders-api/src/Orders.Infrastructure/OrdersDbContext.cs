@@ -26,6 +26,11 @@ public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbCont
             order.HasKey(o => o.Id);
             order.Property(o => o.CustomerId).HasMaxLength(200).IsRequired();
             order.Property(o => o.TotalAmount).HasColumnType("decimal(18,2)");
+            // Nullable: orders placed before Milestone 3a have none of these. Lengths match
+            // CreateOrderCommandValidator's limits.
+            order.Property(o => o.PaymentMethodToken).HasMaxLength(64);
+            order.Property(o => o.RecipientName).HasMaxLength(200);
+            order.Property(o => o.ShippingAddress).HasMaxLength(500);
             order.Property(o => o.RowVersion).IsRowVersion();
             order.HasMany(o => o.Lines)
                 .WithOne()

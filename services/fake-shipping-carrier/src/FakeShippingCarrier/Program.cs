@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using BuildingBlocks.ServiceAuth;
 using FakeShippingCarrier;
 using FluentValidation;
 using Serilog;
@@ -26,6 +27,10 @@ builder.Services.AddApiVersioning(options =>
     options.ReportApiVersions = true;
 });
 
+// Every endpoint here is called only by the Processing-layer workers, so all require the
+// InternalService policy (X-Internal-Api-Key). Health checks stay open.
+builder.Services.AddInternalServiceAuth();
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -49,6 +54,9 @@ app.UseSwagger();
 app.UseSwaggerUI(options => options.SwaggerEndpoint("/swagger/v1/swagger.json", "FakeShippingCarrier v1"));
 
 app.UseHttpsRedirection();
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => true });

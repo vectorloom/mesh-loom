@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -7,6 +7,7 @@
     <!-- Single hand-registered "v1" Swagger doc; no per-version auto-discovery,
          so the Asp.Versioning ApiExplorer integration is intentionally unused. -->
     <NoWarn>$(NoWarn);AV0021</NoWarn>
+    <UserSecretsId>ee622898-4ab5-46d1-aad0-a4062036417f</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
@@ -28,6 +29,7 @@
     <ProjectReference Include="..\Shipping.Contracts\Shipping.Contracts.csproj" />
     <ProjectReference Include="..\Shipping.Domain\Shipping.Domain.csproj" />
     <ProjectReference Include="..\Shipping.Infrastructure\Shipping.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\..\shared-building-blocks\src\BuildingBlocks.ServiceAuth\BuildingBlocks.ServiceAuth.csproj" />
   </ItemGroup>
 
 </Project>
