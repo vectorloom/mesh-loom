@@ -79,6 +79,8 @@ Everything below was confirmed by direct testing against the emulator container,
 
 Queues *can* therefore be auto-provisioned at runtime. **`Config.json` stays the declared source of truth anyway**: the topology is explicit and reviewable in one file, identical across compose, Testcontainers and every service, instead of being whatever the first service to start happened to create.
 
+**Topics are the exception: topic operations hang (Milestone 3c finding).** On the same 2.0.1 image, `ServiceBusAdministrationClient.GetTopicsAsync` against the compose emulator doesn't answer within 20 seconds; queue calls on the same port answer in about 100 ms. This surfaced in Workers.Inventory: when a consumer faulted after its retries, MassTransit tried to publish a `Fault<OrderPlaced>` event, which needs a `MassTransit/Fault--…` **topic**. The publish hung inside the consume, so the endpoint never dead-lettered the message and never logged the failure. The message's lock lapsed and Service Bus redelivered it (MassTransit logged `R-DUPE`) until `MaxDeliveryCount` dead-lettered it natively several minutes later. Every consumer endpoint therefore sets **`PublishFaults = false`**. Nothing subscribes to `Fault<T>`, and our topology is queue-only (`Config.json` declares no topics). Don't introduce topic-based publishing against the emulator without re-testing this.
+
 **Config.json must be mounted at `/ServiceBus_Emulator/ConfigFiles/Config.json`.** Mounted anywhere else, the emulator silently starts with its built-in defaults (`queue.1`, `topic.1`) and none of our queues exist — which surfaces as "messaging entity could not be found" errors that look like a connectivity problem. This, together with a SQL credentials mismatch that crash-looped the emulator (it reads `MSSQL_SA_PASSWORD`, not `SQL_USERNAME`/`SQL_PASSWORD`), explains the original multi-hour `IBusControl` startup hang.
 
 **MassTransit v8 still works against it, with two accommodations, both handled by the shared helpers in `BuildingBlocks.Messaging` (`services/shared-building-blocks/src/BuildingBlocks.Messaging`), which every Service Bus-connected service uses — Orders.Api now, the workers from Milestone 3c:**
@@ -257,3 +259,66 @@ Transitioning to the *current* status is an idempotent no-op: it writes nothing 
 Tests: rule unit tests (above / at / below threshold, repeat customer, custom threshold) and Orders.Api integration tests. The flagged-order test asserts on the outbox tables inside an uncommitted transaction (deterministic, since delivered MassTransit rows are deleted), a normal order still reaches `order-placed-trigger`, and a second high-value order from the same customer isn't flagged.
 
 **Out of scope for Milestone 3:** releasing a reviewed order (`PendingReview → Pending`, then publishing a fulfillment-starting event). There is a `TODO` in `CreateOrderCommandHandler`; until then a flagged order stays in `PendingReview`.
+
+---
+
+## 10. As-built: Milestone 3c (Workers.Inventory)
+
+The first real worker, and the step that makes an order's status visibly progress: `Pending → InventoryReserved` (or `Failed`) within about a second of the order being placed, with no manual step.
+
+**Host.** `services/workers-inventory/src/Workers.Inventory` uses the Web SDK with a minimal `WebApplication` host that maps **only** `/health` (liveness) and `/health/ready`. Readiness means the Service Bus connection (the shared `ServiceBusHealthCheck` on `order-placed-trigger`), MassTransit's own bus check, and Inventory.Api's and Orders.Api's `/health` being reachable (their liveness, not readiness, so one dependency's database blip doesn't cascade). Serilog goes to console and Seq with `Service = "Workers.Inventory"`. `HostOptions.ShutdownTimeout` is 30 s, so an in-flight message can finish. Every HTTP call gets `ConsumeContext.CancellationToken`, and if the consumer still can't finish, MassTransit abandons the lock and Service Bus redelivers.
+
+**Messaging.** It uses MassTransit through `UseServiceBusEmulatorHost`, with an explicit `ReceiveEndpoint("order-placed-trigger")` (`ConfigureConsumeTopology = false`) hosting `OrderPlacedConsumer`. **This is a temporary stand-in:** the Milestone 4 saga takes over `order-placed-trigger`, and there's a TODO saying so in the code. The consumer's middleware lives in `OrderPlacedConsumerDefinition`, so the test harness runs the same pipeline. From outermost to innermost:
+
+- `DeadLetterAlertFilter`;
+- `UseMessageRetry`: 3 attempts in total, 200 ms then 400 ms apart. `NonTransientDownstreamException` (4xx other than 408, 409 and 429) is ignored, i.e. not retried;
+- `UseInMemoryOutbox`: `ChargePayment` only leaves if the consumer completes.
+
+Retry and outbox sit on the consumer's pipe, because with both on the endpoint, MassTransit put the retry outside the alert filter and the alert fired once per attempt.
+
+**Dead-lettering: how it actually behaves** (read this before relying on `MaxDeliveryCount`):
+
+- The endpoint calls `ConfigureDeadLetterQueueErrorTransport()` and `ConfigureDeadLetterQueueDeadLetterTransport()`, so poison messages go to the queue's **native `$DeadLetterQueue`**, never to MassTransit `_error`/`_skipped` queues.
+- MassTransit's error transport dead-letters a faulted message **immediately after the in-process retries**, not after `MaxDeliveryCount` redeliveries. A handled fault is therefore delivered once, and `DeliveryCount` stays at 1. `MaxDeliveryCount` (5, in `Config.json`) governs the other path: deliveries that never finish, such as a worker crash, a lost lock, or a shutdown abandon. After 5 of those, Service Bus dead-letters natively with `DeadLetterReason = MaxDeliveryCountExceeded`. Both paths end in the same DLQ.
+- Because of that, the alertable **`MessageDeadLettered`** event (EventId 4001, logged at Error by `DeadLetterAlertFilter` with OrderId, queue, exception type, `DeliveryCount` and `MaxDeliveryCount`) fires **whenever a fault escapes the retries**, which is exactly when MassTransit dead-letters. It does not wait for `DeliveryCount ≥ MaxDeliveryCount`, because with this transport that condition would almost never be true at fault time. `Worker:MaxDeliveryCount` (default 5) is reported on the event, and a test asserts it matches `Config.json` and `appsettings.json`. A crash on the fifth delivery can't log anything, but it is still dead-lettered by Service Bus.
+- Verified live: with Inventory.Api stopped, a new order's message was retried for about a minute, `MessageDeadLettered` was logged, and the message appeared on `order-placed-trigger/$DeadLetterQueue`. It carried MassTransit's `MT-Reason = fault`, `MT-Fault-ExceptionType`, `MT-Fault-Message` and `MT-Fault-StackTrace` application properties. That run also exposed the topic hang described in section 2a.
+
+**DLQ runbook** (automated reprocessing is out of scope):
+
+1. **Find it.** Look in Seq for `@EventId.Name = 'MessageDeadLettered'`, or peek `order-placed-trigger/$DeadLetterQueue` with any Service Bus client pointed at the emulator (the management API works, see 2a). For messages MassTransit dead-lettered, read `MT-Fault-*`. For Service Bus-initiated ones, read `DeadLetterReason`/`DeadLetterErrorDescription`.
+2. **Decide.** A transient cause that has since been fixed (a downstream API was down) → resubmit. Every step is idempotent: the reservation is keyed by OrderId, same-status updates are no-ops, and ChargePayment's CommandId is deterministic. A non-transient cause (bad data, a 4xx) → fix the data or discard, and consider failing the order through `PUT /v1/internal/orders/{id}/status`.
+3. **Resubmit** by receiving from the DLQ and re-sending the body and application properties unchanged to `order-placed-trigger`, then completing the DLQ copy. Leaving it there keeps it until its TTL (55 minutes on the emulator).
+
+**Outbound HTTP.** Typed clients `InventoryApiClient` and `OrdersApiClient` get their base URLs from `InventoryApi:BaseUrl`/`OrdersApi:BaseUrl`. Each client has two handlers. The outer one is Microsoft.Extensions.Http.Resilience's `AddStandardResilienceHandler` (Polly v8), configured explicitly from `DownstreamHttp:Resilience` rather than left at defaults:
+
+- total timeout 30 s, per-attempt timeout 5 s;
+- 3 retries, exponential with jitter, from 500 ms;
+- circuit breaker: 50% failures over 30 s, minimum 10 requests, 15 s break.
+
+The inner one is `InternalApiKeyHandler`, so every attempt carries `X-Internal-Api-Key`. This stacks with the message retry: at most 3 × 4 HTTP attempts per delivery, and the breaker cuts that short.
+
+**`OrderPlacedConsumer`** runs inside a log scope carrying `OrderId` and `CorrelationId`:
+
+- `RequiresReview` → warn (`OrderSkippedPendingReview`) and acknowledge. This is defense in depth, since 3b's routing never sends such orders here.
+- Missing payment or shipping details (only possible on a pre-3a event) → mark the order `Failed`, reserve nothing.
+- Otherwise `POST /v1/reservations`:
+  - `Reserved` → `PUT …/status InventoryReserved`, then send `ChargePayment` to `queue:payment-queue` with `CorrelationId = OrderId`.
+  - `InsufficientStock` → `PUT …/status Failed` with the reservation's message as `Reason`; nothing is sent.
+- A status update answering `422` means a later step already moved the order on. It's logged at Information (`StepAlreadyDone`) and acknowledged, not retried, and nothing is re-sent.
+
+**`ChargePayment`** (`Integration.EventBus.Commands`, marker `IIntegrationCommand`) is a *command*, sent to the one named queue `payment-queue` rather than published. It is deliberately "fat" (OrderId, Amount, PaymentMethodToken, RecipientName, ShippingAddress), because the payment worker can't get the token back from Orders.Api. Its `ToString()` masks the token, and it follows the same additive-only versioning rule as events. `CommandId` is derived deterministically from the OrderId, so a redelivery that re-sends it (the order is still `InventoryReserved`, so the status update is a no-op) produces an identical copy that the payment step can deduplicate.
+
+**`payment-queue` has no consumer until Milestone 3d.** `ChargePayment` commands simply accumulate there and expire after the queue's 55-minute TTL. `Config.json` is unchanged.
+
+**Compose.** The `workers-inventory` service (port 5107 → 8080) depends on `inventory-api` and `orders-api` being *healthy*, and on `servicebus-emulator` being *started*: the emulator image has no shell for a healthcheck, and Orders.Api's readiness already probes Service Bus. It takes the Service Bus connection strings, both base URLs, `InternalAuth__ApiKey` and Seq from the environment, and its healthcheck is `/health/ready`. `SEQ_ADMIN_PASSWORD` is now required too (no committed default). Seq has a named `seq-data` volume: its first-run password only applies to an empty volume, and the image's anonymous volume had silently survived container recreation. Seq also makes you choose a new admin password at the first UI login.
+
+**Manual end-to-end check** (repeatable; last run 2026-09-30 against the compose stack):
+
+1. Get a partner token: `POST http://localhost:5106/connect/token` (`grant_type=client_credentials`, `client_id=partner-storefront`, `client_secret=local-dev-secret-1`). Pick a product with stock from `GET http://localhost:5101/v1/products`.
+2. `POST http://localhost:5106/v1/orders` (Bearer token) for 2 units at the product's price, with any `paymentMethodToken` and `shipping`. The response says `Pending`.
+3. Within a few seconds, `GET /v1/orders/{id}` says **`InventoryReserved`**, and `GET http://localhost:5101/v1/products/{productId}` shows `stockLevel` down by 2. (Observed: about 1 s, 74 → 72.)
+4. Peek `payment-queue`: exactly one `ChargePayment` for that order (`messageType urn:message:Integration.EventBus.Commands:ChargePayment`, `correlationId` = OrderId, amount = order total). The token is in full on the wire; masking applies to logs only.
+5. In Seq (http://localhost:8080), `OrderId = '<id>'` returns the events from both services in order: Orders.Api's "placed" and "moved from Pending to InventoryReserved", and Workers.Inventory's "Reserved stock … sent ChargePayment".
+6. Order more units than exist (e.g. 100000) → the order becomes **`Failed`** with reason "Insufficient stock for one or more lines.", and stock is unchanged.
+7. A new customer's first order over 1000 (e.g. 1 × 1500) → created as **`PendingReview`**, stays there, stock is unchanged, and Workers.Inventory logs nothing for that OrderId (it never receives the message).
+8. Optional, the dead-letter path: `docker stop mesh-loom-inventory-api`, place an order, and wait about a minute. Workers.Inventory logs `MessageDeadLettered` and the message is on `order-placed-trigger/$DeadLetterQueue`. Then `docker start mesh-loom-inventory-api`. The order stays `Pending` until the message is resubmitted (see the runbook).

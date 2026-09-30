@@ -103,10 +103,15 @@ services:
     container_name: mesh-loom-seq
     environment:
       ACCEPT_EULA: "Y"
-      SEQ_FIRSTRUN_ADMINPASSWORD: ${SEQ_ADMIN_PASSWORD:-Password123!}
+      SEQ_FIRSTRUN_ADMINPASSWORD: ${SEQ_ADMIN_PASSWORD:?SEQ_ADMIN_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5341:5341"
       - "8080:80"
+    # Named, so `docker compose down -v` resets it. SEQ_FIRSTRUN_ADMINPASSWORD only applies on the
+    # first run against an empty /data; with the image's anonymous volume, recreating the
+    # container silently kept the old password.
+    volumes:
+      - seq-data:/data
 
   aspire-dashboard:
     image: mcr.microsoft.com/dotnet/aspire-dashboard:latest
@@ -261,5 +266,43 @@ services:
       retries: 5
       start_period: 30s
 
+  # --- Processing layer (Milestone 3c) ---
+  # First real worker: consumes order-placed-trigger (temporary until the Milestone 4 saga takes
+  # that queue), reserves stock via Inventory.Api, updates the order via Orders.Api's internal
+  # endpoint, and sends ChargePayment to payment-queue. Exposes only /health and /health/ready.
+  workers-inventory:
+    build:
+      context: ..
+      dockerfile: services/workers-inventory/Dockerfile
+    container_name: mesh-loom-workers-inventory
+    depends_on:
+      # The emulator image has no shell, so it can't have a healthcheck (see above); orders-api
+      # being healthy already implies Service Bus is reachable, since its readiness probes it.
+      servicebus-emulator:
+        condition: service_started
+      inventory-api:
+        condition: service_healthy
+      orders-api:
+        condition: service_healthy
+      seq:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+      ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      InventoryApi__BaseUrl: http://inventory-api:8080
+      OrdersApi__BaseUrl: http://orders-api:8080
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
+    ports:
+      - "5107:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
 volumes:
   sqlserver-data:
+  seq-data:

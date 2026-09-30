@@ -47,6 +47,19 @@ public class OrderPlacedTests
         Assert.Contains("Ada Lovelace", text);
     }
 
+    [Fact]
+    public void ChargePayment_ToString_MasksPaymentMethodToken()
+    {
+        var command = new Integration.EventBus.Commands.ChargePayment(
+            Guid.NewGuid(), Guid.NewGuid(), 42m, "pm_card_visa_4242", "Ada Lovelace", "1 Analytical Engine Way");
+
+        var text = command.ToString();
+
+        Assert.DoesNotContain("pm_card_visa_4242", text);
+        Assert.Contains("*************4242", text);
+        Assert.Contains("Ada Lovelace", text);
+    }
+
     [Theory]
     [InlineData(null, null)]
     [InlineData("", "")]
