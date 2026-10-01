@@ -68,3 +68,25 @@ public sealed class CapturingLoggerProvider : ILoggerProvider
             entries.Enqueue(new LogEntry(logLevel, eventId, formatter(state, exception), exception));
     }
 }
+
+/// <summary>
+/// Test-only consumer filter: lets the consumer run to completion (including any
+/// context.Send), then throws, simulating a failure after the send but before the delivery is
+/// acknowledged. Registered innermost on the consumer pipe, inside the in-memory outbox.
+/// </summary>
+public sealed class ThrowAfterConsumeFilter<TConsumer> : MassTransit.IFilter<MassTransit.ConsumerConsumeContext<TConsumer>>
+    where TConsumer : class
+{
+    private int _consumerCompletions;
+
+    public int ConsumerCompletions => Volatile.Read(ref _consumerCompletions);
+
+    public async Task Send(MassTransit.ConsumerConsumeContext<TConsumer> context, MassTransit.IPipe<MassTransit.ConsumerConsumeContext<TConsumer>> next)
+    {
+        await next.Send(context);
+        Interlocked.Increment(ref _consumerCompletions);
+        throw new InvalidOperationException("Simulated failure after the consumer completed.");
+    }
+
+    public void Probe(MassTransit.ProbeContext context) => context.CreateScope("throwAfterConsume");
+}

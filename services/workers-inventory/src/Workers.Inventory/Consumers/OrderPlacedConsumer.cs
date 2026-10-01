@@ -3,6 +3,7 @@ using System.Text;
 using Integration.EventBus.Commands;
 using Integration.EventBus.Events;
 using Inventory.Contracts;
+using BuildingBlocks.Messaging.Workers;
 using MassTransit;
 using Workers.Inventory.Clients;
 

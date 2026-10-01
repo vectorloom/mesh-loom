@@ -32,6 +32,8 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <!-- NonTransientDownstreamException moved here from Workers.Inventory.Clients (Milestone 3d). -->
+    <Using Include="BuildingBlocks.Messaging.Workers" />
   </ItemGroup>
 
 </Project>

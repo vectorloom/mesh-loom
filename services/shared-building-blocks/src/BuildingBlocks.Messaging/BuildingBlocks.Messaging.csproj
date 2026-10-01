@@ -7,12 +7,28 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The worker host shape (Workers/WorkerHostExtensions) maps /health endpoints on a
+         WebApplication. Every consumer of this project is already an ASP.NET Core host
+         (Orders.Api and the Processing-layer workers), so this brings in nothing new for them. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Unlike Integration.EventBus (transport-agnostic), this project IS the Service Bus hosting
-         concern: client registrations, the emulator Host(...) wiring, and the readiness check
-         shared by every Service Bus-connected service (Orders.Api now, the workers in 3c/3d). -->
+         concern: client registrations, the emulator Host(...) wiring, the readiness check shared
+         by every Service Bus-connected service, and (Workers/) the receive-endpoint, host and
+         downstream-HTTP plumbing every worker shares. -->
     <PackageReference Include="Azure.Messaging.ServiceBus" />
     <PackageReference Include="MassTransit.Azure.ServiceBus.Core" />
-    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.Console" />
+    <PackageReference Include="Serilog.Sinks.Seq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- InternalApiKeyHandler, for the workers' typed downstream clients. -->
+    <ProjectReference Include="..\BuildingBlocks.ServiceAuth\BuildingBlocks.ServiceAuth.csproj" />
   </ItemGroup>
 
 </Project>

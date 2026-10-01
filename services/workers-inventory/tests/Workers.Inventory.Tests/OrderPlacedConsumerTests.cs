@@ -190,7 +190,7 @@ public class OrderPlacedConsumerTests
     }
 
     [Fact]
-    public async Task PersistentInventoryApi503_FaultsAfterMessageRetries_AndLogsMessageDeadLettered()
+    public async Task PersistentInventoryApi503_FaultsAfterRetriesAndDelayedRedeliveries_AndLogsMessageDeadLetteredOnce()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var order = NewOrder();
@@ -198,18 +198,42 @@ public class OrderPlacedConsumerTests
 
         await host.DeliverAsync(order);
 
-        // Message retry: 1 + RetryLimit attempts, each running the HTTP pipeline's own
-        // 1 + MaxRetryAttempts tries.
+        // Every delivery (the original plus one per delayed redelivery) runs 1 + RetryLimit
+        // message attempts, each running the HTTP pipeline's own 1 + MaxRetryAttempts tries.
+        var deliveries = 1 + WorkerTestHost.DelayedRedeliveryIntervals.Length;
         var messageAttempts = 1 + OrderPlacedConsumerDefinition.RetryLimit;
-        Assert.Equal(messageAttempts * (1 + WorkerTestHost.HttpMaxRetryAttempts), host.InventoryApi.Requests.Count);
+        Assert.Equal(deliveries * messageAttempts * (1 + WorkerTestHost.HttpMaxRetryAttempts), host.InventoryApi.Requests.Count);
         Assert.Empty(host.OrdersApi.Requests);
         Assert.Empty(SentChargePayments(host));
-        Assert.Single(Faults(host));
 
+        // Only the last delivery faults out to the dead-letter queue, and only it is alerted on.
         var alert = Assert.Single(DeadLettered(host));
         Assert.Contains(order.OrderId.ToString(), alert.Message);
         Assert.Contains("order-placed-trigger", alert.Message);
         Assert.Contains(nameof(HttpRequestException), alert.Message);
+        Assert.Contains($"{WorkerTestHost.DelayedRedeliveryIntervals.Length} delayed redeliveries", alert.Message);
+    }
+
+    [Fact]
+    public async Task FailureThatClearsAfterTheFirstDelayedRedelivery_Succeeds_WithoutMessageDeadLettered()
+    {
+        // A short outage: Inventory.Api answers 503 for the whole first delivery (every message
+        // retry and every HTTP retry inside it), then recovers before the first redelivery.
+        await using var host = await WorkerTestHost.StartAsync();
+        var order = NewOrder();
+        var callsInFirstDelivery = (1 + OrderPlacedConsumerDefinition.RetryLimit) * (1 + WorkerTestHost.HttpMaxRetryAttempts);
+        host.InventoryApi.Respond = (_, call, _) => Task.FromResult(call <= callsInFirstDelivery
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : Reservation(order, ReservationOutcome.Reserved));
+
+        await host.DeliverAsync(order);
+
+        // One call past what a single delivery's in-process retries can make: the success came
+        // from the redelivered copy.
+        Assert.Equal(callsInFirstDelivery + 1, host.InventoryApi.Requests.Count);
+        Assert.Equal("InventoryReserved", StatusIn(Assert.Single(host.OrdersApi.Requests)));
+        Assert.Single(SentChargePayments(host));
+        Assert.Empty(DeadLettered(host));
     }
 
     [Fact]
@@ -240,8 +264,11 @@ public class OrderPlacedConsumerTests
     }
 
     [Fact]
-    public async Task StatusUpdateFailsAfterReservation_NoChargePaymentLeavesTheOutbox()
+    public async Task StatusUpdateFailsAfterReservation_ConsumerFaultsBeforeEverSendingChargePayment()
     {
+        // The consumer throws before it reaches the send, so this would pass with or without
+        // the in-memory outbox. See FaultAfterTheSend_InMemoryOutboxDiscardsChargePayment for the
+        // test that actually exercises it.
         await using var host = await WorkerTestHost.StartAsync();
         var order = NewOrder();
         host.InventoryApi.Respond = (_, _, _) => Task.FromResult(Reservation(order, ReservationOutcome.Reserved));
@@ -251,7 +278,33 @@ public class OrderPlacedConsumerTests
 
         Assert.NotEmpty(host.OrdersApi.Requests);
         Assert.Empty(SentChargePayments(host));
-        Assert.Single(Faults(host));
+        Assert.Single(DeadLettered(host));
+    }
+
+    [Fact]
+    public async Task FaultAfterTheSend_InMemoryOutboxDiscardsChargePayment()
+    {
+        // ThrowAfterConsumeFilter sits inside the outbox and fails every attempt only after
+        // the consumer has completed, i.e. after context.Send(ChargePayment) has run. Without the
+        // outbox, each attempt's ChargePayment would already be on payment-queue.
+        var filter = new ThrowAfterConsumeFilter<OrderPlacedConsumer>();
+        await using var host = await WorkerTestHost.StartAsync(consumer => consumer.UseFilter(filter));
+        var order = NewOrder();
+        host.InventoryApi.Respond = (_, _, _) => Task.FromResult(Reservation(order, ReservationOutcome.Reserved));
+
+        await host.DeliverAsync(order);
+
+        // The consumer really did run to completion, send included, on every attempt...
+        var attempts = (1 + WorkerTestHost.DelayedRedeliveryIntervals.Length) * (1 + OrderPlacedConsumerDefinition.RetryLimit);
+        Assert.Equal(attempts, filter.ConsumerCompletions);
+        Assert.Equal(attempts, host.OrdersApi.Requests.Count);
+        Assert.Equal(
+            attempts,
+            host.Logs.Entries.Count(e => e.Message.StartsWith($"Reserved stock for order {order.OrderId}", StringComparison.Ordinal)));
+
+        // ...and still not one ChargePayment left.
+        Assert.Empty(SentChargePayments(host));
+        Assert.Single(DeadLettered(host));
     }
 
     private static OrderPlaced NewOrder(bool requiresReview = false) => new(
@@ -284,7 +337,9 @@ public class OrderPlacedConsumerTests
         host.Harness.Sent.Select<ChargePayment>().ToList();
 
     /// <summary>Deliveries whose consume ended in an exception (after retries). Faults are not
-    /// published as Fault&lt;T&gt; events on this endpoint -- see NoFaultEventIsPublished.</summary>
+    /// published as Fault&lt;T&gt; events on this endpoint -- see NoFaultEventIsPublished. The
+    /// harness records one entry per MessageId, so for a transient failure that went through
+    /// delayed redelivery, assert on <see cref="DeadLettered"/> instead.</summary>
     private static List<MassTransit.Testing.IReceivedMessage<OrderPlaced>> Faults(WorkerTestHost host) =>
         host.Harness.Consumed.Select<OrderPlaced>(m => m.Exception is not null).ToList();
 

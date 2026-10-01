@@ -1,4 +1,6 @@
 using System.Text.Json;
+using BuildingBlocks.Messaging.Workers;
+using Microsoft.Extensions.Configuration;
 
 namespace Workers.Inventory.Tests;
 
@@ -24,6 +26,20 @@ public class WorkerConfigurationTests
         var worker = appSettings.RootElement.GetProperty("Worker");
         Assert.Equal(options.MaxDeliveryCount, worker.GetProperty("MaxDeliveryCount").GetInt32());
         Assert.Equal(options.OrderPlacedQueue, worker.GetProperty("OrderPlacedQueue").GetString());
+    }
+
+    [Fact]
+    public void AppSettings_BindsTheDocumentedDelayedRedeliveryIntervals()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddJsonFile(Path.Combine(FindRepoRoot(), "services", "workers-inventory", "src", "Workers.Inventory", "appsettings.json"))
+            .Build();
+        var options = configuration.GetSection(WorkerOptions.SectionName).Get<WorkerOptions>()!;
+
+        Assert.Equal(
+            [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(5)],
+            options.EffectiveDelayedRedeliveryIntervals);
+        Assert.Equal(WorkerEndpointOptions.DefaultDelayedRedeliveryIntervals, options.DelayedRedeliveryIntervals);
     }
 
     private static string FindRepoRoot()

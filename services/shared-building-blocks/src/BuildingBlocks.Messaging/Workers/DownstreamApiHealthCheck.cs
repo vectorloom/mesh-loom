@@ -1,13 +1,13 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-namespace Workers.Inventory.Health;
+namespace BuildingBlocks.Messaging.Workers;
 
 /// <summary>
 /// Readiness: can this worker reach a downstream API it depends on? Calls the API's liveness
-/// endpoint (/health, anonymous) with a plain short-timeout client -- deliberately not through
-/// the typed clients' retry/circuit-breaker pipeline, so a probe neither waits on retries nor
-/// trips the breaker. Liveness rather than the API's own /health/ready, so one dependency's
-/// database blip doesn't cascade into every caller being marked unready.
+/// endpoint (/health, anonymous) with a plain short-timeout client. That's deliberately not the
+/// typed clients' retry/circuit-breaker pipeline, so a probe neither waits on retries nor trips
+/// the breaker. Liveness rather than the API's own /health/ready, so one dependency's database
+/// blip doesn't cascade into every caller being marked unready.
 /// </summary>
 public sealed class DownstreamApiHealthCheck(IHttpClientFactory httpClientFactory, Uri healthUri) : IHealthCheck
 {

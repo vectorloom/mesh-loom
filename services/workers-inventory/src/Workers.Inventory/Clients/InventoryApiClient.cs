@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using BuildingBlocks.Messaging.Workers;
 using Inventory.Contracts;
 
 namespace Workers.Inventory.Clients;
