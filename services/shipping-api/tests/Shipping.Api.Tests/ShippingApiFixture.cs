@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using MeshLoom.Testing;
 using Testcontainers.MsSql;
 
@@ -34,6 +35,20 @@ public class ShippingApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         var client = CreateClient();
         client.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, InternalApiKey);
         return client;
+    }
+
+    /// <summary>Runs <paramref name="action"/> against a fresh, DI-resolved DbContext scoped to
+    /// the running application, and disposes the scope afterward.</summary>
+    public async Task<TResult> WithDbContextAsync<TResult>(Func<Shipping.Infrastructure.ShippingDbContext, Task<TResult>> action)
+    {
+        using var scope = Services.CreateScope();
+        return await action(scope.ServiceProvider.GetRequiredService<Shipping.Infrastructure.ShippingDbContext>());
+    }
+
+    public async Task WithDbContextAsync(Func<Shipping.Infrastructure.ShippingDbContext, Task> action)
+    {
+        using var scope = Services.CreateScope();
+        await action(scope.ServiceProvider.GetRequiredService<Shipping.Infrastructure.ShippingDbContext>());
     }
 
     async Task IAsyncLifetime.InitializeAsync()

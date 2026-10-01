@@ -342,6 +342,44 @@ services:
       retries: 5
       start_period: 30s
 
+  # Consumes ArrangeShipment from shipping-queue: creates the shipment in Shipping.Api, books it
+  # with FakeShippingCarrier (Idempotency-Key = ShipmentId), records the tracking number in
+  # Shipping.Api and marks the order Shipped. Same host shape as the other workers.
+  workers-shipping:
+    build:
+      context: ..
+      dockerfile: services/workers-shipping/Dockerfile
+    container_name: mesh-loom-workers-shipping
+    depends_on:
+      # No healthcheck possible on the emulator image (see servicebus-emulator above).
+      servicebus-emulator:
+        condition: service_started
+      shipping-api:
+        condition: service_healthy
+      fake-shipping-carrier:
+        condition: service_healthy
+      orders-api:
+        condition: service_healthy
+      seq:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+      ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      ShippingApi__BaseUrl: http://shipping-api:8080
+      ShippingCarrier__BaseUrl: http://fake-shipping-carrier:8080
+      OrdersApi__BaseUrl: http://orders-api:8080
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
+    ports:
+      - "5109:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
 volumes:
   sqlserver-data:
   seq-data:

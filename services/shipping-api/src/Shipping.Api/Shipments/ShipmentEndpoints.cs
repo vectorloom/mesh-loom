@@ -31,6 +31,33 @@ public static class ShipmentEndpoints
         .WithSummary("Create a shipment for an order. Idempotent, keyed by OrderId.")
         .Produces<ShipmentResponse>();
 
+        group.MapPut("/shipments/{id:guid}/carrier-details", async (
+            Guid id,
+            RecordCarrierDetailsRequest request,
+            IValidator<RecordCarrierDetailsRequest> validator,
+            ShipmentService shipments,
+            CancellationToken cancellationToken) =>
+        {
+            var validation = await validator.ValidateAsync(request, cancellationToken);
+            if (!validation.IsValid)
+            {
+                return Results.ValidationProblem(validation.ToDictionary());
+            }
+
+            var response = await shipments.RecordCarrierDetailsAsync(id, request, cancellationToken);
+            return response is null
+                ? Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Shipment not found.")
+                : Results.Ok(response);
+        })
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .WithName("RecordCarrierDetails")
+        .WithSummary("Record the carrier's tracking number and estimated delivery date. Idempotent: the same details again change nothing.")
+        .Produces<ShipmentResponse>()
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status409Conflict);
+
         group.MapGet("/shipments/{orderId:guid}", async (Guid orderId, ShippingDbContext db, CancellationToken cancellationToken) =>
         {
             var shipment = await db.Shipments.SingleOrDefaultAsync(s => s.OrderId == orderId, cancellationToken);

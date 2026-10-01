@@ -15,6 +15,7 @@ public class ShippingDbContext(DbContextOptions<ShippingDbContext> options) : Db
             shipment.HasIndex(s => s.OrderId).IsUnique();
             shipment.Property(s => s.RecipientName).HasMaxLength(200).IsRequired();
             shipment.Property(s => s.Address).HasMaxLength(500).IsRequired();
+            shipment.Property(s => s.TrackingNumber).HasMaxLength(Shipment.TrackingNumberMaxLength);
             shipment.Property(s => s.RowVersion).IsRowVersion();
         });
     }

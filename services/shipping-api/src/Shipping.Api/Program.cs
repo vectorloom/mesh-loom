@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using BuildingBlocks.ServiceAuth;
 using FluentValidation;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 using Shipping.Api.Shipments;
@@ -65,8 +66,15 @@ app.UseExceptionHandler(exceptionHandlerApp =>
 {
     exceptionHandlerApp.Run(async httpContext =>
     {
-        await Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "An unexpected error occurred.")
-            .ExecuteAsync(httpContext);
+        // A conflicting concurrent update to a Shipment (RowVersion) is a 409 the caller can
+        // retry, never a bare 500 (docs/coding-standards.md, "Optimistic concurrency").
+        var result = httpContext.Features.Get<IExceptionHandlerFeature>()?.Error is DbUpdateConcurrencyException
+            ? Results.Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: "Shipment conflict.",
+                detail: "The shipment changed concurrently. Retry the request.")
+            : Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "An unexpected error occurred.");
+        await result.ExecuteAsync(httpContext);
     });
 });
 

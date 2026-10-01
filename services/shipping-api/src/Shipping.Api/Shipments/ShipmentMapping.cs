@@ -11,5 +11,7 @@ public static class ShipmentMapping
         shipment.RecipientName,
         shipment.Address,
         shipment.Status.ToString(),
-        shipment.CreatedAt);
+        shipment.CreatedAt,
+        shipment.TrackingNumber,
+        shipment.EstimatedDeliveryDate);
 }

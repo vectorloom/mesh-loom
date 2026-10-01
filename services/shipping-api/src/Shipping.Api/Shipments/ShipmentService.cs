@@ -44,4 +44,28 @@ public class ShipmentService(ShippingDbContext db)
 
         return shipment.ToResponse();
     }
+
+    /// <summary>
+    /// Records the carrier's tracking number and estimated delivery date. Returns null for an
+    /// unknown shipment. Idempotent: the same details again write nothing. A concurrent update
+    /// surfaces as DbUpdateConcurrencyException, which Program.cs maps to 409.
+    /// </summary>
+    public async Task<ShipmentResponse?> RecordCarrierDetailsAsync(
+        Guid shipmentId,
+        RecordCarrierDetailsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var shipment = await db.Shipments.SingleOrDefaultAsync(s => s.Id == shipmentId, cancellationToken);
+        if (shipment is null)
+        {
+            return null;
+        }
+
+        if (shipment.RecordCarrierDetails(request.TrackingNumber, request.EstimatedDeliveryDate))
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return shipment.ToResponse();
+    }
 }
