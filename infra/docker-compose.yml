@@ -205,6 +205,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Off for compose so demos are deterministic: without it ~5% of charges are declined at
+      # random. Amounts over 5000 are still always declined (the gateway's hard limit).
+      PaymentGateway__RandomDeclinesEnabled: "false"
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5104:8080"
@@ -296,6 +299,42 @@ services:
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5107:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # --- Processing layer (Milestone 3d) ---
+  # Consumes ChargePayment from payment-queue, charges FakePaymentGateway (Idempotency-Key =
+  # OrderId), marks the order PaymentCharged (or Failed on a decline) and sends ArrangeShipment to
+  # shipping-queue. Same host shape as workers-inventory: only /health and /health/ready.
+  workers-payment:
+    build:
+      context: ..
+      dockerfile: services/workers-payment/Dockerfile
+    container_name: mesh-loom-workers-payment
+    depends_on:
+      # No healthcheck possible on the emulator image (see servicebus-emulator above).
+      servicebus-emulator:
+        condition: service_started
+      fake-payment-gateway:
+        condition: service_healthy
+      orders-api:
+        condition: service_healthy
+      seq:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+      ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      PaymentGateway__BaseUrl: http://fake-payment-gateway:8080
+      OrdersApi__BaseUrl: http://orders-api:8080
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
+    ports:
+      - "5108:8080"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
       interval: 15s

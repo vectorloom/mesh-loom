@@ -1,7 +1,38 @@
+using BuildingBlocks.Messaging;
+using BuildingBlocks.Messaging.Workers;
+using MassTransit;
+using Microsoft.Extensions.Options;
 using Workers.Payment;
+using Workers.Payment.Consumers;
 
-var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddHostedService<Worker>();
+var builder = WebApplication.CreateBuilder(args);
 
-var host = builder.Build();
-host.Run();
+// Serilog, the 30 s graceful shutdown and the Service Bus clients (shared worker host shape).
+builder.AddWorkerHost("Workers.Payment");
+builder.Services.AddPaymentWorker(builder.Configuration);
+
+builder.Services.AddMassTransit(x =>
+{
+    x.AddConsumer<ChargePaymentConsumer, ChargePaymentConsumerDefinition>();
+
+    x.UsingAzureServiceBus((context, cfg) =>
+    {
+        cfg.UseServiceBusEmulatorHost(context);
+        cfg.WorkerReceiveEndpoint<ChargePaymentConsumer>(
+            context,
+            context.GetRequiredService<IOptions<WorkerOptions>>().Value.PaymentQueue);
+    });
+});
+
+builder.Services.AddHealthChecks()
+    .AddServiceBusQueueCheck(builder.Configuration["Worker:PaymentQueue"] ?? "payment-queue", tags: ["ready"])
+    .AddDownstreamApiChecks(tags: ["ready"]);
+
+var app = builder.Build();
+
+// Health endpoints only: this host exists to run the consumer, not to serve an API.
+app.MapWorkerHealthEndpoints();
+
+app.Run();
+
+public partial class Program;

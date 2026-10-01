@@ -1,0 +1,30 @@
+# Build context: repo root (see docs/coding-standards.md, "Docker build context") -- this
+# service references Contracts projects from fake-payment-gateway and orders-api plus three
+# shared-building-blocks projects, all outside services/workers-payment.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+
+COPY Directory.Build.props Directory.Packages.props global.json ./
+
+COPY services/workers-payment/src/Workers.Payment/Workers.Payment.csproj services/workers-payment/src/Workers.Payment/
+COPY services/fake-payment-gateway/src/FakePaymentGateway.Contracts/FakePaymentGateway.Contracts.csproj services/fake-payment-gateway/src/FakePaymentGateway.Contracts/
+COPY services/orders-api/src/Orders.Contracts/Orders.Contracts.csproj services/orders-api/src/Orders.Contracts/
+COPY services/shared-building-blocks/src/BuildingBlocks.Messaging/BuildingBlocks.Messaging.csproj services/shared-building-blocks/src/BuildingBlocks.Messaging/
+COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/BuildingBlocks.ServiceAuth.csproj services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
+COPY services/shared-building-blocks/src/Integration.EventBus/Integration.EventBus.csproj services/shared-building-blocks/src/Integration.EventBus/
+RUN dotnet restore services/workers-payment/src/Workers.Payment/Workers.Payment.csproj
+
+COPY services/workers-payment/src/ services/workers-payment/src/
+COPY services/fake-payment-gateway/src/FakePaymentGateway.Contracts/ services/fake-payment-gateway/src/FakePaymentGateway.Contracts/
+COPY services/orders-api/src/Orders.Contracts/ services/orders-api/src/Orders.Contracts/
+COPY services/shared-building-blocks/src/BuildingBlocks.Messaging/ services/shared-building-blocks/src/BuildingBlocks.Messaging/
+COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
+COPY services/shared-building-blocks/src/Integration.EventBus/ services/shared-building-blocks/src/Integration.EventBus/
+RUN dotnet publish services/workers-payment/src/Workers.Payment/Workers.Payment.csproj -c Release -o /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+COPY --from=build /app .
+EXPOSE 8080
+ENTRYPOINT ["dotnet", "Workers.Payment.dll"]
