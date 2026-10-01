@@ -5,6 +5,12 @@
 x-images:
   mssql: &mssql-image mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04
   servicebus-emulator: &servicebus-emulator-image mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1
+  # 0.6.37 is what `latest` pointed to when pinned in Milestone 3e (digest sha256:a366e9bf...02bb).
+  # Namespace-topic behavior probed on this tag: docs/architecture.md section 2b.
+  eventgrid-emulator: &eventgrid-emulator-image workleap/eventgridemulator:0.6.37
+  # Compose-only (no test uses it). Pinned in Milestone 3e after `latest` moved its listening port
+  # from 80 to 8080 and silently broke the analytics push.
+  analytics-sink: &analytics-sink-image mendhak/http-https-echo:42
 
 services:
   sqlserver:
@@ -85,7 +91,7 @@ services:
     # orders-api depends on "service_started" instead, same as eventgridemulator/seq below.
 
   eventgridemulator:
-    image: workleap/eventgridemulator:latest
+    image: *eventgrid-emulator-image
     container_name: mesh-loom-eventgrid
     ports:
       - "6500:6500"
@@ -93,10 +99,10 @@ services:
       - ./eventgrid-config/appsettings.json:/app/appsettings.json:ro
 
   analytics-sink:
-    image: mendhak/http-https-echo:latest
+    image: *analytics-sink-image
     container_name: mesh-loom-analytics-sink
     ports:
-      - "6501:80"
+      - "6501:8080"
 
   seq:
     image: datalust/seq:latest

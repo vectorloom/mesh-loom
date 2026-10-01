@@ -13,4 +13,7 @@ internal static class TestImages
     public const string MsSql = "mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04";
 
     public const string ServiceBusEmulator = "mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1";
+
+    /// <summary>The community Event Grid emulator (docs/architecture.md sections 2 and 2b).</summary>
+    public const string EventGridEmulator = "workleap/eventgridemulator:0.6.37";
 }

@@ -61,6 +61,17 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
 
     public TestWebhookReceiver WebhookReceiver { get; private set; } = null!;
 
+    /// <summary>A namespace topic of its own for EventGridEmulatorNamespaceTopicTests, shaped like
+    /// order-events (one pull subscription plus one push subscription), so the probes never
+    /// receive, and so never take, events the Orders.Api tests publish.</summary>
+    public const string EmulatorProbeTopic = "emulator-probe";
+
+    public const string EmulatorProbeSubscription = "probe-queue";
+
+    /// <summary>The emulator's root, the namespace endpoint EventGridSenderClient and
+    /// EventGridReceiverClient take.</summary>
+    public Uri EventGridNamespaceEndpoint => new($"http://localhost:{_eventGridContainer.GetMappedPublicPort(6500)}");
+
     public string ServiceBusConnectionString => _serviceBusContainer.GetConnectionString();
 
     public string ServiceBusAdminConnectionString => _serviceBusContainer.GetHttpConnectionString();
@@ -173,6 +184,10 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
               "Topics": {
                 "order-events": [
                   "http://host.docker.internal:{{WebhookReceiver.Port}}/eventgrid-webhook"
+                ],
+                "{{EmulatorProbeTopic}}": [
+                  "pull://{{EmulatorProbeSubscription}}",
+                  "http://host.docker.internal:{{WebhookReceiver.Port}}/eventgrid-webhook"
                 ]
               }
             }
@@ -182,7 +197,7 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         // stops and restarts this container, and Docker would otherwise hand the restarted
         // container a new random port that the app's already-built EventGridPublisherClient
         // doesn't know about.
-        _eventGridContainer = new ContainerBuilder("workleap/eventgridemulator:latest")
+        _eventGridContainer = new ContainerBuilder(TestImages.EventGridEmulator)
             .WithPortBinding(GetFreeTcpPort(), 6500)
             .WithBindMount(_eventGridConfigPath, "/app/appsettings.json")
             .WithWaitStrategy(Wait.ForUnixContainer().UntilExternalTcpPortIsAvailable(6500))

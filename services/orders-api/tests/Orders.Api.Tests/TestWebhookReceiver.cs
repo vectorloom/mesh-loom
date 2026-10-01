@@ -18,6 +18,7 @@ public sealed class TestWebhookReceiver : IAsyncDisposable
 {
     private readonly WebApplication _app;
     private readonly ConcurrentBag<CloudEvent> _received = [];
+    private readonly ConcurrentQueue<ReceivedPush> _pushes = new();
 
     private TestWebhookReceiver(WebApplication app)
     {
@@ -38,6 +39,7 @@ public sealed class TestWebhookReceiver : IAsyncDisposable
         app.MapPost("/eventgrid-webhook", async context =>
         {
             var body = await BinaryData.FromStreamAsync(context.Request.Body);
+            receiver._pushes.Enqueue(new ReceivedPush(context.Request.ContentType, body.ToString()));
             foreach (var cloudEvent in CloudEvent.ParseMany(body, skipValidation: true))
             {
                 receiver._received.Add(cloudEvent);
@@ -73,6 +75,25 @@ public sealed class TestWebhookReceiver : IAsyncDisposable
         return null;
     }
 
+    /// <summary>Waits for a CloudEvent with this id and returns it with the raw push that carried
+    /// it, so tests can check the delivery format as well as the content.</summary>
+    public async Task<(CloudEvent Event, ReceivedPush Push)?> WaitForEventIdAsync(string id, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            var match = _received.FirstOrDefault(e => e.Id == id);
+            if (match is not null)
+            {
+                return (match, _pushes.First(p => p.Body.Contains(id, StringComparison.Ordinal)));
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+        }
+
+        return null;
+    }
+
     public int CountReceivedForOrder(Guid orderId) => _received.Count(e => MatchesOrderId(e, orderId));
 
     private static bool MatchesOrderId(CloudEvent cloudEvent, Guid orderId)
@@ -93,3 +114,6 @@ public sealed class TestWebhookReceiver : IAsyncDisposable
         await _app.DisposeAsync();
     }
 }
+
+/// <summary>One HTTP push as received: its Content-Type and raw body.</summary>
+public sealed record ReceivedPush(string? ContentType, string Body);

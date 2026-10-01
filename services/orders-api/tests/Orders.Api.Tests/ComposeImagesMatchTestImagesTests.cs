@@ -12,6 +12,7 @@ public class ComposeImagesMatchTestImagesTests
     [Theory]
     [InlineData("mssql", TestImages.MsSql)]
     [InlineData("servicebus-emulator", TestImages.ServiceBusEmulator)]
+    [InlineData("eventgrid-emulator", TestImages.EventGridEmulator)]
     public void ComposeAnchor_MatchesTestImage(string anchorKey, string expectedImage)
     {
         var composeLines = File.ReadAllLines(Path.Combine(FindRepoRoot(), "infra", "docker-compose.yml"));

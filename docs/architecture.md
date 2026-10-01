@@ -106,6 +106,48 @@ All of this is emulator-only scaffolding: real Azure Service Bus needs neither t
 
 ---
 
+## 2b. Event Grid namespace topics against the emulator: what actually works (Milestone 3e)
+
+Probed before anything was built on it, the same way as Service Bus in 2a: first by hand against the compose emulator (a scratch console app), then as guard tests, `EventGridEmulatorNamespaceTopicTests` (Orders.Api.Tests, next to the Service Bus guards). The guards run on a probe topic of their own (`emulator-probe`, shaped like `order-events`: one pull subscription and one push subscription), so they never take events the Orders.Api tests publish. Each assertion pins today's behavior, including where it differs from Azure, so an emulator upgrade that changes something fails there and this section needs updating.
+
+**Image and SDK.** `workleap/eventgridemulator:0.6.37`, which `latest` pointed to when pinned (digest `sha256:a366e9bf…02bb`). It's pinned like the other images: an `x-images` anchor in compose, `TestImages.EventGridEmulator`, and `ComposeImagesMatchTestImagesTests`. Client: the GA **`Azure.Messaging.EventGrid.Namespaces` 1.1.0**, i.e. `EventGridSenderClient` and `EventGridReceiverClient`, not the older beta `EventGridClient`/`ReceiveCloudEventsAsync` that the emulator's README still shows.
+
+**What Azure documents (re-checked on Microsoft Learn, 2026-10-01).**
+
+- Pull delivery exists only on namespace topics, and namespace topics take only CloudEvents 1.0 ("Pull delivery is supported for topics in an Event Grid namespace"; concepts page dated 2026-06-11, updated 2026-08-27). Basic custom topics are push-only, so the old custom-topic-plus-pull-subscription shape couldn't be deployed as is.
+- **Changed since this step was planned: webhook push for namespace topics is now documented.** The push-delivery overview (2026-08-27) lists "Event Hubs" and "Webhooks" as supported handlers. A webhook handler page and a CLI quickstart exist, but the quickstart creates the subscription with the **preview** ARM API version `2024-06-01-preview`, and the same pages still say "Event Hubs is supported as a destination for subscriptions to namespace topics" in their "Important" notes. The design therefore stays as planned: **analytics → Event Hubs** in Azure (documented without a preview caveat), with the local echo container standing in for it. If webhook push for namespaces reaches GA, the analytics subscription could point at an HTTP endpoint directly; nothing in the code depends on that choice.
+- Release can take a delay, and Reject dead-letters the event when the subscription has a dead-letter destination (a storage blob container); otherwise Reject drops it. The receive lock defaults to 60 s, and each delivery reports `deliveryCount` in its broker properties.
+
+**What the emulator does (0.6.37, verified by the guards and by hand against compose):**
+
+| Operation | Emulator | Azure |
+|---|---|---|
+| `SendAsync` to `topics/{topic}:publish` | Accepted, over plain `http://` with `AzureKeyCredential` (the key is ignored). No workaround needed. | HTTPS, key or Entra ID |
+| `ReceiveAsync` | Returns **at most one** event per call, whatever `maxEvents` says. An empty receive is held for a fixed **50 s**, whatever `maxWaitTime` says. | Up to `maxEvents`, waits up to `maxWaitTime` (10–120 s) |
+| `AcknowledgeAsync` | Event gone | Same |
+| `ReleaseAsync` | Back on the queue **at once**, even with `ReleaseDelay.TenSeconds` (accepted, ignored) | Back after the delay |
+| `deliveryCount` | **Always 1**, on every redelivery | Counts deliveries |
+| `RejectAsync` | Deleted, never redelivered (there is no dead-letter destination) | Dead-lettered if configured, else dropped |
+| Lock expiry | **None.** An unacknowledged event stays invisible until settled: still not redelivered after 65 s, and its original lock token still acknowledged it afterwards. | Redelivered after the lock (60 s default) |
+| Ack of an unknown lock token | `200`, token listed under `failedLockTokens` ("invalid token") | `200` with failed tokens |
+| Push subscription | Gets its own copy of every event sent to the topic: one `POST` per event, `Content-Type: application/json`, body a **JSON array** of structured-mode CloudEvents, plus `aeg-delivery-count`, `aeg-event-type: Notification` and related headers. | Event Hubs: each event an AMQP message carrying the CloudEvent |
+
+Other observations:
+
+- The custom-topic route (`/{topic}/api/events`) and the namespace route feed the same subscribers. Events Orders.Api had published to the old custom topic were sitting in `pull://notifications` when the probe first drained it.
+- The probe also found that **the analytics push had been failing since an unpinned image update**: `mendhak/http-https-echo:latest` moved its listening port from 80 to 8080, so every push to `http://analytics-sink/...` failed and the emulator retried on its schedule (10 s, 30 s, 1 min, 5 min, …). The sink is now pinned (`mendhak/http-https-echo:42`), the push URL names port 8080 and compose maps `6501:8080`.
+
+**Consequences for Workers.Notification (section 12):**
+
+- `deliveryCount` can't stop a poison loop locally, because it never grows. The worker still honors it, since it's what Azure gives it, but it also counts attempts per CloudEvent id itself and uses the larger number.
+- A release comes straight back, so the worker pauses after releasing anything instead of spinning on it.
+- It bounds each receive itself rather than trusting `maxWaitTime`.
+- A crashed worker's unacknowledged events are **stranded until the emulator restarts**, which also loses them: there's no lock expiry. On shutdown the worker therefore releases everything it received but didn't handle.
+- **Persistence: none.** Everything is in memory ("If you restart the emulator, all pending messages will be lost", per its README). A restart drops events waiting in `notifications`, events in flight, and pushes still being retried. That's acceptable for local development and is the main gap compared with Azure, where an undelivered event is kept for the topic's configured event retention (days, not process lifetime).
+- A receive cancelled while an event arrives could leave that event in flight, and so stranded the same way. The window is small, and only shutdown or a client timeout cancels a receive.
+
+---
+
 ## 3. Repo layout
 
 One repo, but **one .NET solution per independently deployable service** rather than a single root solution — each service can be opened, built, and tested in isolation, which is closer to how a real microservices codebase is organized. On top of that, every service that owns data splits **entity/domain models** and **wire-format DTOs** into their own separate library projects — e.g. `Orders.Domain` (EF Core entities, private to Orders.Api) vs. `Orders.Contracts` (the DTOs other services reference to call Orders.Api, the one thing deliberately reused across service boundaries, much like depending on a client SDK for a real external API). Sharing a service's Domain would couple services to the same schema; sharing its Contracts is normal and safe. Shared, non-deployable class libraries with no single owning service (the event bus abstraction, observability helpers, business rules) live together under `shared-building-blocks` with their own solution, and both Contracts and shared-building-blocks projects are pulled into consuming services via a plain project reference rather than a NuGet feed (simpler for a sample; noted as a tradeoff in the ADRs).
