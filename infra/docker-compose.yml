@@ -388,6 +388,39 @@ services:
       retries: 5
       start_period: 30s
 
+  # --- Processing layer (Milestone 3e) ---
+  # Pulls OrderPlaced notifications from the order-events namespace topic's "notifications" queue
+  # subscription and "sends" the customer notification (a structured CustomerNotified log entry;
+  # no real email). No Service Bus, no MassTransit. Exposes only /health and /health/ready;
+  # readiness means the Event Grid subscription answers.
+  workers-notification:
+    build:
+      context: ..
+      dockerfile: services/workers-notification/Dockerfile
+    container_name: mesh-loom-workers-notification
+    depends_on:
+      # The emulator image has no healthcheck; the worker's own readiness probes it, and its
+      # receive loop backs off until it answers.
+      eventgridemulator:
+        condition: service_started
+      seq:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+      EventGrid__Endpoint: "http://eventgridemulator:6500"
+      EventGrid__TopicName: "order-events"
+      EventGrid__SubscriptionName: "notifications"
+      EventGrid__AccessKey: "local-dev-key"
+    ports:
+      - "5110:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
 volumes:
   sqlserver-data:
   seq-data:

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -8,10 +8,29 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Testcontainers" />
+    <!-- Overrides Testcontainers' own SSH.NET pin (see Directory.Packages.props). -->
+    <PackageReference Include="SSH.NET" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Workers.Notification\Workers.Notification.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Pinned container image tags (the integration test runs the Event Grid emulator) and the
+         capturing logger shared by the worker test projects. -->
+    <Compile Include="..\..\..\shared-building-blocks\tests\TestImages.cs" Link="TestImages.cs" />
+    <Compile Include="..\..\..\shared-building-blocks\tests\WorkerTestSupport.cs" Link="WorkerTestSupport.cs" />
   </ItemGroup>
 
   <ItemGroup>

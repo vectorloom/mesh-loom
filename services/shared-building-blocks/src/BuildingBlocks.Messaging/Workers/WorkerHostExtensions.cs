@@ -21,6 +21,17 @@ public static class WorkerHostExtensions
     /// </summary>
     public static WebApplicationBuilder AddWorkerHost(this WebApplicationBuilder builder, string serviceName)
     {
+        builder.AddWorkerHostCore(serviceName);
+        builder.Services.AddServiceBusClients();
+        return builder;
+    }
+
+    /// <summary>
+    /// The same host shape without Service Bus: Serilog and the 30 s graceful shutdown only, for a
+    /// worker that consumes something else (Workers.Notification pulls from Event Grid).
+    /// </summary>
+    public static WebApplicationBuilder AddWorkerHostCore(this WebApplicationBuilder builder, string serviceName)
+    {
         builder.Host.UseSerilog((context, services, configuration) => configuration
             .ReadFrom.Configuration(context.Configuration)
             .ReadFrom.Services(services)
@@ -33,9 +44,8 @@ public static class WorkerHostExtensions
         // finish. MassTransit stops the receive endpoint first; if a consumer still can't finish,
         // its ConsumeContext.CancellationToken fires (every HTTP call receives it) and the
         // message's lock is abandoned, so Service Bus redelivers it instead of it being lost.
+        // Workers.Notification's pull loop instead releases what it received but didn't handle.
         builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = ShutdownTimeout);
-
-        builder.Services.AddServiceBusClients();
         return builder;
     }
 

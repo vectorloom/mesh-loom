@@ -42,6 +42,7 @@ Each has its own Swagger UI at `/swagger`; see [docs/architecture.md](docs/archi
 | Workers.Inventory (Milestone 3c; `/health` and `/health/ready` only) | http://localhost:5107 |
 | Workers.Payment (Milestone 3d; `/health` and `/health/ready` only) | http://localhost:5108 |
 | Workers.Shipping (Milestone 3d; `/health` and `/health/ready` only) | http://localhost:5109 |
+| Workers.Notification (Milestone 3e; `/health` and `/health/ready` only) | http://localhost:5110 |
 
 Orders.Api, Inventory.Api and Shipping.Api each connect to their own SQL Server database (`OrdersDb`, `InventoryDb`, `ShippingDb`) via their own least-privilege login, created by the one-shot `sql-init` job (`infra/sql-init/init-databases.sql`) from the passwords in `infra/.env`.
 
