@@ -264,7 +264,9 @@ services:
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
-      EventGrid__Endpoint: "http://eventgridemulator:6500/order-events/api/events"
+      # Event Grid namespace endpoint + topic (docs/architecture.md section 2).
+      EventGrid__Endpoint: "http://eventgridemulator:6500"
+      EventGrid__TopicName: "order-events"
       EventGrid__AccessKey: "local-dev-key"
     ports:
       - "5106:8080"

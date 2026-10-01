@@ -9,10 +9,19 @@ namespace Orders.Infrastructure.Outbox;
 /// </summary>
 public class EventGridOutboxMessage
 {
+    /// <summary>The integration event's id, published as the CloudEvent id.</summary>
     public Guid EventId { get; set; }
 
+    /// <summary>The CloudEvent type, e.g. "MeshLoom.Orders.OrderPlaced.v1". Rows written before
+    /// Milestone 3e hold the CLR event name instead ("OrderPlaced"), see
+    /// <see cref="EventGridEventTypeRegistry"/>.</summary>
     public required string EventType { get; set; }
 
+    /// <summary>The CloudEvent subject, e.g. "orders/{OrderId}". Null only on pre-3e rows.</summary>
+    public string? Subject { get; set; }
+
+    /// <summary>The CloudEvent data: the data-minimized notification contract, already
+    /// serialized. Pre-3e rows hold the full integration event.</summary>
     public required string PayloadJson { get; set; }
 
     public DateTimeOffset OccurredAtUtc { get; set; }

@@ -1,7 +1,7 @@
 using System.Text;
 using Asp.Versioning;
 using Azure;
-using Azure.Messaging.EventGrid;
+using Azure.Messaging.EventGrid.Namespaces;
 using BuildingBlocks.Messaging;
 using BuildingBlocks.ServiceAuth;
 using FluentValidation;
@@ -64,14 +64,24 @@ builder.Services.AddMassTransit(x =>
     x.UsingAzureServiceBus((context, cfg) => cfg.UseServiceBusEmulatorHost(context));
 });
 
-// Resolved lazily from the container's IConfiguration (not builder.Configuration) so
-// WebApplicationFactory's config overrides reach it -- see AddServiceBusClients' remarks.
+// The Event Grid leg publishes to a namespace topic (pull delivery exists only there -- see
+// docs/architecture.md section 2): EventGrid:Endpoint is the namespace endpoint, EventGrid:TopicName
+// the topic. Resolved lazily from the container's IConfiguration (not builder.Configuration) so
+// WebApplicationFactory's config overrides reach it -- see AddServiceBusClients' remarks. Retries
+// and the network timeout are explicit; the outbox dispatcher retries any row that still fails on
+// its next poll.
 builder.Services.AddSingleton(sp =>
 {
     var configuration = sp.GetRequiredService<IConfiguration>();
-    return new EventGridPublisherClient(
+    var options = new EventGridSenderClientOptions();
+    options.Retry.MaxRetries = 2;
+    options.Retry.Mode = Azure.Core.RetryMode.Exponential;
+    options.Retry.NetworkTimeout = TimeSpan.FromSeconds(10);
+    return new EventGridSenderClient(
         new Uri(configuration["EventGrid:Endpoint"] ?? throw new InvalidOperationException("EventGrid:Endpoint is not configured.")),
-        new AzureKeyCredential(configuration["EventGrid:AccessKey"] ?? "local-dev-key"));
+        configuration["EventGrid:TopicName"] ?? throw new InvalidOperationException("EventGrid:TopicName is not configured."),
+        new AzureKeyCredential(configuration["EventGrid:AccessKey"] ?? "local-dev-key"),
+        options);
 });
 builder.Services.AddHostedService<EventGridOutboxDispatcher>();
 

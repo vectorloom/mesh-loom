@@ -20,8 +20,10 @@ namespace Orders.Api.Tests;
 /// and the Event Grid emulator (a generic container, since no Testcontainers module exists for
 /// it) -- and hosts Orders.Api against all three via WebApplicationFactory, per
 /// docs/coding-standards.md ("Api.Tests for integration tests -- WebApplicationFactory&lt;Program&gt;
-/// + Testcontainers"). A TestWebhookReceiver stands in for docker-compose's analytics-sink
-/// container so tests can assert exactly what Event Grid delivered.
+/// + Testcontainers"). The order-events namespace topic has the compose topology: a pull
+/// subscription (notifications) and a push subscription to a TestWebhookReceiver standing in for
+/// docker-compose's analytics-sink container, so tests can assert exactly what Event Grid
+/// delivered on both.
 /// </summary>
 public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
 {
@@ -61,6 +63,13 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
 
     public TestWebhookReceiver WebhookReceiver { get; private set; } = null!;
 
+    /// <summary>The namespace topic Orders.Api publishes to, with the same two subscriptions as
+    /// infra/eventgrid-config: a pull (queue) subscription, as Workers.Notification consumes it,
+    /// and a push subscription to <see cref="WebhookReceiver"/>, standing in for analytics.</summary>
+    public const string OrderEventsTopic = "order-events";
+
+    public const string NotificationsSubscription = "notifications";
+
     /// <summary>A namespace topic of its own for EventGridEmulatorNamespaceTopicTests, shaped like
     /// order-events (one pull subscription plus one push subscription), so the probes never
     /// receive, and so never take, events the Orders.Api tests publish.</summary>
@@ -86,7 +95,8 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
                 ["ConnectionStrings:OrdersDb"] = _sqlContainer.GetConnectionString(),
                 ["ServiceBus:ConnectionString"] = _serviceBusContainer.GetConnectionString(),
                 ["ServiceBus:AdminConnectionString"] = _serviceBusContainer.GetHttpConnectionString(),
-                ["EventGrid:Endpoint"] = $"http://localhost:{_eventGridContainer.GetMappedPublicPort(6500)}/order-events/api/events",
+                ["EventGrid:Endpoint"] = EventGridNamespaceEndpoint.ToString(),
+                ["EventGrid:TopicName"] = OrderEventsTopic,
                 ["EventGrid:AccessKey"] = "test-key",
                 ["InternalAuth:ApiKey"] = InternalApiKey,
                 ["Serilog:MinimumLevel:Override:MassTransit"] = "Debug",
@@ -168,6 +178,38 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         return client;
     }
 
+    /// <summary>
+    /// Receives from the notifications pull subscription until the CloudEvent with
+    /// <paramref name="cloudEventId"/> arrives, acknowledging it and everything before it (other
+    /// tests' orders land on the same subscription and nothing else consumes it). Null if it
+    /// doesn't arrive within <paramref name="timeout"/>.
+    /// </summary>
+    public async Task<Azure.Messaging.CloudEvent?> ReceiveFromNotificationsAsync(string cloudEventId, TimeSpan timeout)
+    {
+        var receiver = new Azure.Messaging.EventGrid.Namespaces.EventGridReceiverClient(
+            EventGridNamespaceEndpoint, OrderEventsTopic, NotificationsSubscription, new Azure.AzureKeyCredential("test-key"));
+        using var cts = new CancellationTokenSource(timeout);
+        try
+        {
+            while (true)
+            {
+                Azure.Messaging.EventGrid.Namespaces.ReceiveResult result = await receiver.ReceiveAsync(maxEvents: 1, cancellationToken: cts.Token);
+                foreach (var detail in result.Details)
+                {
+                    await receiver.AcknowledgeAsync([detail.BrokerProperties.LockToken]);
+                    if (detail.Event.Id == cloudEventId)
+                    {
+                        return detail.Event;
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Stops the Event Grid emulator container to simulate an outage -- used by the
     /// outbox-retry test. The Service Bus leg is entirely independent, so it is unaffected.</summary>
     public Task StopEventGridAsync() => _eventGridContainer.StopAsync();
@@ -183,6 +225,7 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
             {
               "Topics": {
                 "order-events": [
+                  "pull://{{NotificationsSubscription}}",
                   "http://host.docker.internal:{{WebhookReceiver.Port}}/eventgrid-webhook"
                 ],
                 "{{EmulatorProbeTopic}}": [
@@ -195,7 +238,7 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
 
         // A fixed (but free) host port rather than assignRandomHostPort: EventGridOutboxRetryTests
         // stops and restarts this container, and Docker would otherwise hand the restarted
-        // container a new random port that the app's already-built EventGridPublisherClient
+        // container a new random port that the app's already-built EventGridSenderClient
         // doesn't know about.
         _eventGridContainer = new ContainerBuilder(TestImages.EventGridEmulator)
             .WithPortBinding(GetFreeTcpPort(), 6500)

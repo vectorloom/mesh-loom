@@ -11,12 +11,9 @@
          Testcontainers (see their .csproj files), which overrides the version normally. -->
     <PackageVersion Include="SSH.NET" Version="2026.0.0" />
     <PackageVersion Include="Asp.Versioning.Http" Version="10.2.3" />
-    <!-- 4.33.0 never existed on nuget.org (a stale placeholder from Milestone 0, unused until
-         this milestone). 5.0.0 is the latest real release. -->
-    <PackageVersion Include="Azure.Messaging.EventGrid" Version="5.0.0" />
     <!-- GA client for Event Grid *namespace* topics (EventGridSenderClient/EventGridReceiverClient),
-         the only kind of topic with pull delivery. Azure.Messaging.EventGrid above covers basic
-         custom topics only. See docs/architecture.md sections 2 and 2b. -->
+         the only kind of topic with pull delivery. It replaced Azure.Messaging.EventGrid (basic
+         custom topics, push only) in Milestone 3e. See docs/architecture.md sections 2 and 2b. -->
     <PackageVersion Include="Azure.Messaging.EventGrid.Namespaces" Version="1.1.0" />
     <!-- 7.20.1+ required: the Azure Service Bus emulator's ServiceBusAdministrationClient support
          (used by MassTransit's Host(uri, client, adminClient) overload — see

@@ -48,6 +48,7 @@ public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbCont
         {
             message.HasKey(m => m.EventId);
             message.Property(m => m.EventType).HasMaxLength(200).IsRequired();
+            message.Property(m => m.Subject).HasMaxLength(200);
             message.Property(m => m.PayloadJson).IsRequired();
             message.HasIndex(m => m.DispatchedAtUtc);
         });

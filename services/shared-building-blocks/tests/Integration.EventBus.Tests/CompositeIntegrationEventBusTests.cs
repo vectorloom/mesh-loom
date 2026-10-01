@@ -1,4 +1,5 @@
 using Integration.EventBus.EventGrid;
+using Integration.EventBus.Notifications;
 using Integration.EventBus.Events;
 using Integration.EventBus.ServiceBus;
 using MassTransit;
@@ -64,6 +65,7 @@ public class CompositeIntegrationEventBusTests : IAsyncLifetime
 
         var enqueued = Assert.Single(_eventGridWriter.Enqueued);
         Assert.Equal(orderPlaced.EventId, enqueued.EventId);
+        Assert.Equal(OrderPlacedNotificationV1.CloudEventType, enqueued.Type);
     }
 
     [Fact]

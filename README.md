@@ -24,6 +24,8 @@ The compose stack exposes the following local development endpoints:
 - Aspire Dashboard: http://localhost:18888
 - Aspire OTLP endpoint: http://localhost:18889
 - Service Bus emulator connection string: `Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true`
+- Event Grid emulator (namespace endpoint): http://localhost:6500. Orders.Api publishes CloudEvents to the namespace topic `order-events`, which has a pull (queue) subscription `notifications` and a push subscription to the analytics stand-in below (`infra/eventgrid-config/appsettings.json`). Use the `Azure.Messaging.EventGrid.Namespaces` clients with any `AzureKeyCredential`; the emulator ignores the key. It keeps events in memory only, so restarting it loses pending ones. See [docs/architecture.md](docs/architecture.md) sections 2 and 2b.
+- Analytics sink (an HTTP echo container standing in for Event Hubs): http://localhost:6501. Every event pushed to it shows up in `docker logs mesh-loom-analytics-sink`.
 
 ### Enterprise Systems services (Milestone 1)
 

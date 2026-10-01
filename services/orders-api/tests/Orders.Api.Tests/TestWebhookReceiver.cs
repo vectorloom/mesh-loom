@@ -55,7 +55,7 @@ public sealed class TestWebhookReceiver : IAsyncDisposable
         return receiver;
     }
 
-    /// <summary>Waits for a CloudEvent whose JSON data payload has an "OrderId" property
+    /// <summary>Waits for a CloudEvent whose JSON data payload has an "orderId" property
     /// matching <paramref name="orderId"/> -- tests know the OrderId from OrderResponse, not the
     /// internal EventId the outbox dispatcher assigns.</summary>
     public async Task<CloudEvent?> WaitForOrderEventAsync(Guid orderId, TimeSpan timeout)
@@ -103,8 +103,10 @@ public sealed class TestWebhookReceiver : IAsyncDisposable
             return false;
         }
 
+        // Notification contracts are camelCase JSON (EventGridNotifications.SerializerOptions).
         using var doc = System.Text.Json.JsonDocument.Parse(cloudEvent.Data);
-        return doc.RootElement.TryGetProperty("OrderId", out var orderIdProperty)
+        return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+            && doc.RootElement.TryGetProperty("orderId", out var orderIdProperty)
             && orderIdProperty.GetGuid() == orderId;
     }
 

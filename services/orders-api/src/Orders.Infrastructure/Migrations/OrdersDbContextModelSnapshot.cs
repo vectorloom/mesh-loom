@@ -281,6 +281,10 @@ namespace Orders.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("Subject")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.HasKey("EventId");
 
                     b.HasIndex("DispatchedAtUtc");

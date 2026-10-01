@@ -16,10 +16,10 @@
     <!-- AddInboxStateEntity/AddOutboxMessageEntity/AddOutboxStateEntity for OrdersDbContext's
          MassTransit EF Core outbox tables (the Service Bus leg's transactional outbox). -->
     <PackageReference Include="MassTransit.EntityFrameworkCore" />
-    <!-- EventGridOutboxDispatcher calls EventGridPublisherClient directly (the hand-rolled
+    <!-- EventGridOutboxDispatcher calls EventGridSenderClient directly (the hand-rolled
          Event Grid leg's outbox dispatcher, per docs/coding-standards.md, "Transactional
-         outbox, not a bare dual write"). -->
-    <PackageReference Include="Azure.Messaging.EventGrid" />
+         outbox, not a bare dual write"), publishing to the order-events namespace topic. -->
+    <PackageReference Include="Azure.Messaging.EventGrid.Namespaces" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 

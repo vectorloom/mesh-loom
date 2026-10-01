@@ -9,11 +9,12 @@ namespace Integration.EventBus.EventGrid;
 public interface IEventGridOutboxWriter
 {
     /// <summary>
-    /// Enqueues <paramref name="event"/> for later delivery. Must NOT call SaveChangesAsync —
-    /// the caller (a MediatR command handler) persists this row in the same SaveChangesAsync
-    /// call that writes the aggregate itself and the MassTransit outbox row, so a crash between
-    /// "order saved" and "event enqueued" can't happen (docs/coding-standards.md, "Transactional
-    /// outbox, not a bare dual write").
+    /// Enqueues <paramref name="notification"/> for later delivery. It is already the
+    /// data-minimized notification, so the outbox row never holds more than Event Grid will.
+    /// Must NOT call SaveChangesAsync — the caller (a MediatR command handler) persists this row
+    /// in the same SaveChangesAsync call that writes the aggregate itself and the MassTransit
+    /// outbox row, so a crash between "order saved" and "event enqueued" can't happen
+    /// (docs/coding-standards.md, "Transactional outbox, not a bare dual write").
     /// </summary>
-    Task EnqueueAsync(IIntegrationEvent @event, CancellationToken cancellationToken = default);
+    Task EnqueueAsync(EventGridNotification notification, CancellationToken cancellationToken = default);
 }
