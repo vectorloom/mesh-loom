@@ -2,6 +2,8 @@ using System.Text.Json;
 using BuildingBlocks.Messaging.Workers;
 using MeshLoom.Testing.Workers;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Workers.Shipping.Clients;
 
 namespace Workers.Shipping.Tests;
 
@@ -35,6 +37,27 @@ public class WorkerConfigurationTests
     public void AppSettings_BindsTheDocumentedDelayedRedeliveryIntervals()
     {
         Assert.Equal(WorkerEndpointOptions.DefaultDelayedRedeliveryIntervals, Bind().DelayedRedeliveryIntervals);
+    }
+
+    [Fact]
+    public void DownstreamClients_UseTheConfiguredConnectTimeout_BelowTheAttemptTimeout()
+    {
+        var configuration = new ConfigurationBuilder().AddJsonFile(AppSettingsPath).Build();
+        var connectTimeout = DownstreamHttpExtensions.ConnectTimeout(configuration);
+        Assert.Equal(DownstreamHttpExtensions.DefaultConnectTimeout, connectTimeout);
+        Assert.True(
+            connectTimeout < configuration.GetValue<TimeSpan>("DownstreamHttp:Resilience:AttemptTimeout:Timeout"),
+            "The connect timeout must be shorter than the per-attempt timeout, or it never fires first.");
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddLogging();
+        services.AddShippingWorker(configuration);
+        using var provider = services.BuildServiceProvider();
+
+        var primary = Assert.IsType<SocketsHttpHandler>(WorkerTestSettings.PrimaryHandler(provider, nameof(ShippingCarrierClient)));
+        Assert.Equal(connectTimeout, primary.ConnectTimeout);
+        Assert.NotNull(primary.ConnectCallback); // abandons a pending DNS lookup at the timeout
     }
 
     private static WorkerOptions Bind() =>

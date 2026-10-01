@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using FakePaymentGateway.Contracts;
 using Microsoft.Extensions.Options;
 
@@ -12,6 +13,11 @@ namespace FakePaymentGateway;
 /// </summary>
 public class PaymentGatewayService(ILogger<PaymentGatewayService> logger, IOptions<PaymentGatewayOptions> options)
 {
+    /// <summary>The only currency this gateway charges in. Spelled out wherever an amount is
+    /// shown, rather than using the "C" format: that takes its symbol from the process culture,
+    /// and the containers' invariant culture renders it as "¤".</summary>
+    public const string CurrencyCode = "USD";
+
     private const decimal HardDeclineThreshold = 5000m;
     private const double RandomDeclineRate = 0.05;
 
@@ -43,9 +49,10 @@ public class PaymentGatewayService(ILogger<PaymentGatewayService> logger, IOptio
         _chargesById.TryAdd(result.ChargeId, result);
 
         logger.LogInformation(
-            "Charge {ChargeId} for order {OrderId}, card {MaskedCardToken}: {Status}{DeclineReason}.",
+            "Charge {ChargeId} for order {OrderId}, {Amount}, card {MaskedCardToken}: {Status}{DeclineReason}.",
             result.ChargeId,
             result.OrderId,
+            FormatAmount(result.Amount),
             result.MaskedCardToken,
             result.Status,
             result.DeclineReason is null ? string.Empty : $" ({result.DeclineReason})");
@@ -72,18 +79,22 @@ public class PaymentGatewayService(ILogger<PaymentGatewayService> logger, IOptio
 
         _chargesById.TryUpdate(chargeId, charge with { Status = ChargeStatus.Refunded }, charge);
 
-        logger.LogInformation("Refund {RefundId} for charge {ChargeId}: {Amount}.", result.RefundId, chargeId, result.Amount);
+        logger.LogInformation("Refund {RefundId} for charge {ChargeId}: {Amount}.", result.RefundId, chargeId, FormatAmount(result.Amount));
 
         return result;
     }
 
     public bool ChargeExists(Guid chargeId) => _chargesById.ContainsKey(chargeId);
 
+    /// <summary>Culture-invariant, two decimals, explicit currency code: "5000.00 USD".</summary>
+    public static string FormatAmount(decimal amount) =>
+        string.Create(CultureInfo.InvariantCulture, $"{amount:0.00} {CurrencyCode}");
+
     private string? DetermineDeclineReason(decimal amount)
     {
         if (amount > HardDeclineThreshold)
         {
-            return $"Amount exceeds the gateway's {HardDeclineThreshold:C0} limit.";
+            return $"Amount {FormatAmount(amount)} exceeds the gateway's {FormatAmount(HardDeclineThreshold)} limit.";
         }
 
         if (options.Value.RandomDeclinesEnabled && Random.Shared.NextDouble() < RandomDeclineRate)

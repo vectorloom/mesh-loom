@@ -7,6 +7,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using MassTransit;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace MeshLoom.Testing.Workers;
@@ -178,6 +179,21 @@ public static class WorkerTestSettings
         }
 
         return settings;
+    }
+
+    /// <summary>
+    /// The innermost (primary) handler of the named client's real handler chain, as
+    /// IHttpMessageHandlerFactory builds it: walks past the resilience and key handlers.
+    /// </summary>
+    public static HttpMessageHandler PrimaryHandler(IServiceProvider services, string clientName)
+    {
+        HttpMessageHandler handler = services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(clientName);
+        while (handler is DelegatingHandler delegating)
+        {
+            handler = delegating.InnerHandler!;
+        }
+
+        return handler;
     }
 
     /// <summary>Walks up from the test output folder to the repo root (where build-all.sh is).</summary>

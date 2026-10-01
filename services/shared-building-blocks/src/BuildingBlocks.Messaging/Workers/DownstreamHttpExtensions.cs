@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using BuildingBlocks.ServiceAuth;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,14 +10,28 @@ public static class DownstreamHttpExtensions
 {
     public const string ResilienceSectionKey = "DownstreamHttp:Resilience";
 
+    public const string ConnectTimeoutKey = "DownstreamHttp:ConnectTimeout";
+
+    /// <summary>
+    /// Kept below the 5 s per-attempt timeout on purpose: a connect timeout equal to it would never
+    /// fire first. With a stopped compose container, the DNS lookup of its name is forwarded to the
+    /// host's resolver and takes 2-5 s to fail, so without this bound each attempt ran into the
+    /// attempt timeout and the in-process retries stretched to about a minute
+    /// (docs/architecture.md section 10).
+    /// </summary>
+    public static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(2);
+
     /// <summary>
     /// A typed HttpClient for an internal API, with its base URL from configuration key
     /// <paramref name="baseUrlKey"/>. It stamps X-Internal-Api-Key (InternalAuth:ApiKey) on every
     /// attempt and runs Microsoft.Extensions.Http.Resilience's standard pipeline (rate limiter,
     /// total timeout, retry, circuit breaker, per-attempt timeout). Its timeouts, retry and
     /// breaker settings come from DownstreamHttp:Resilience, set explicitly in each worker's
-    /// appsettings.json rather than left at library defaults. The base URL is read when a client
-    /// is created, so test configuration overrides apply.
+    /// appsettings.json rather than left at library defaults. Connection establishment (DNS lookup
+    /// and TCP connect) has its own, shorter bound, DownstreamHttp:ConnectTimeout (default
+    /// <see cref="DefaultConnectTimeout"/>), so an unreachable host fails fast instead of using up
+    /// the whole attempt timeout. The base URL and connect timeout are read when a client is
+    /// created, so test configuration overrides apply.
     /// </summary>
     public static IHttpClientBuilder AddDownstreamApiClient<TClient>(
         this IServiceCollection services,
@@ -31,6 +46,11 @@ public static class DownstreamHttpExtensions
         // again.
         client.AddStandardResilienceHandler(configuration.GetSection(ResilienceSectionKey));
         client.AddInternalApiKeyHandler();
+        client.ConfigurePrimaryHttpMessageHandler(sp => new SocketsHttpHandler
+        {
+            ConnectTimeout = ConnectTimeout(sp.GetRequiredService<IConfiguration>()),
+            ConnectCallback = ConnectAbandoningSlowLookupsAsync,
+        });
 
         services.AddHttpClient(DownstreamApiHealthCheck.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(5));
         return client;
@@ -50,6 +70,34 @@ public static class DownstreamHttpExtensions
                 new Uri(BaseUri(sp, baseUrlKey), "health")),
             failureStatus: null,
             tags));
+
+    /// <summary>DownstreamHttp:ConnectTimeout, or <see cref="DefaultConnectTimeout"/> when unset.</summary>
+    public static TimeSpan ConnectTimeout(IConfiguration configuration) =>
+        configuration.GetValue(ConnectTimeoutKey, DefaultConnectTimeout);
+
+    /// <summary>
+    /// The default connect, except that it gives up as soon as the token fires (it carries
+    /// ConnectTimeout). By default the handler waits for the DNS lookup to come back before
+    /// honoring the timeout, because getaddrinfo can't be cancelled: verified in Milestone 3e,
+    /// with a stopped compose container each attempt failed only after 3.9 s with a 2 s
+    /// ConnectTimeout. The lookup still finishes in the background; its result is discarded.
+    /// </summary>
+    private static async ValueTask<Stream> ConnectAbandoningSlowLookupsAsync(
+        SocketsHttpConnectionContext context,
+        CancellationToken cancellationToken)
+    {
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(context.DnsEndPoint, cancellationToken).AsTask().WaitAsync(cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
 
     private static Uri BaseUri(IServiceProvider sp, string key)
     {
