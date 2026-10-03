@@ -1,6 +1,6 @@
-using BuildingBlocks.Messaging.Workers;
 using FakeShippingCarrier.Contracts;
 using Integration.EventBus.Commands;
+using Integration.EventBus.Replies;
 using MassTransit;
 using Shipping.Contracts;
 using Workers.Shipping.Clients;
@@ -8,23 +8,27 @@ using Workers.Shipping.Clients;
 namespace Workers.Shipping.Consumers;
 
 /// <summary>
-/// The shipping step of the Milestone 3 chain: create the shipment in Shipping.Api, book it with
-/// the carrier, record the carrier's tracking number on the shipment, and mark the order
-/// Shipped.
+/// The saga's shipping step (Milestone 4): create the shipment in Shipping.Api, book it with the
+/// carrier, record the carrier's tracking number on the shipment, and answer
+/// <see cref="ShipmentArranged"/> on fulfillment-replies. A pure task executor: it no longer marks
+/// the order Shipped (the saga owns the order's status).
+/// <para>
+/// A carrier rejection (422) is a business outcome, so it is a <see cref="ShipmentFailed"/>
+/// reply, not an exception; only technical failures go through the retries, delayed redelivery
+/// and the dead-letter queue. The shipment record stays in Shipping.Api without carrier details.
+/// </para>
 /// <para>
 /// Every step is safe to repeat, because Service Bus is at-least-once. The shipment is
 /// idempotent by OrderId. The carrier booking's Idempotency-Key is the ShipmentId that
 /// Shipping.Api returned (stable across redeliveries, unlike anything generated here), so a
-/// redelivery reuses the same carrier shipment. Recording the same carrier details is a no-op,
-/// as is a same-status update. A 422 from the status update means the order already moved on,
-/// so the message is acknowledged.
+/// redelivery reuses the same carrier shipment, and a shipment that already has its tracking
+/// number isn't booked again. Recording the same carrier details is a no-op. The reply goes
+/// through the endpoint's in-memory outbox, so it only leaves if this method completes.
 /// </para>
-/// This worker sends nothing, so there's no outbox concern of its own.
 /// </summary>
 public sealed class ArrangeShipmentConsumer(
     ShippingApiClient shippingApi,
     ShippingCarrierClient carrier,
-    OrdersApiClient ordersApi,
     ILogger<ArrangeShipmentConsumer> logger) : IConsumer<ArrangeShipment>
 {
     public async Task Consume(ConsumeContext<ArrangeShipment> context)
@@ -52,10 +56,21 @@ public sealed class ArrangeShipmentConsumer(
         }
         else
         {
-            var booking = await carrier.CreateShipmentAsync(
+            var outcome = await carrier.CreateShipmentAsync(
                 new CreateCarrierShipmentRequest(shipment.Id, command.RecipientName, command.ShippingAddress),
                 idempotencyKey: shipment.Id.ToString(),
                 cancellationToken);
+
+            if (outcome.Booking is not { } booking)
+            {
+                await context.SendFulfillmentReply(new ShipmentFailed(command.OrderId, command.CommandId, outcome.RejectionReason!));
+                logger.LogWarning(
+                    "The carrier rejected shipment {ShipmentId} for order {OrderId} ({Reason}); replied ShipmentFailed.",
+                    shipment.Id,
+                    command.OrderId,
+                    outcome.RejectionReason);
+                return;
+            }
 
             trackingNumber = booking.TrackingNumber;
             estimatedDeliveryDate = booking.EstimatedDeliveryDate;
@@ -65,23 +80,17 @@ public sealed class ArrangeShipmentConsumer(
                 cancellationToken);
         }
 
-        // Stop at Shipped. Completed is the Milestone 4 saga's final step, once it orchestrates
-        // the whole chain; nothing in Milestone 3 moves an order past Shipped.
-        var outcome = await ordersApi.UpdateStatusAsync(command.OrderId, OrdersApiClient.Shipped, reason: null, cancellationToken);
-        if (outcome == StatusUpdateOutcome.IllegalTransition)
-        {
-            logger.LogInformation(
-                MessagingLogEvents.StepAlreadyDone,
-                "Order {OrderId} has already moved past the shipping step (setting {Status} was an illegal transition); treating this delivery as already done.",
-                command.OrderId,
-                OrdersApiClient.Shipped);
-            return;
-        }
+        await context.SendFulfillmentReply(new ShipmentArranged(
+            command.OrderId,
+            command.CommandId,
+            shipment.Id,
+            trackingNumber,
+            estimatedDeliveryDate));
 
         logger.LogInformation(
-            "Shipped order {OrderId}: shipment {ShipmentId}, tracking number {TrackingNumber}, estimated delivery {EstimatedDeliveryDate}.",
-            command.OrderId,
+            "Arranged shipment {ShipmentId} for order {OrderId}: tracking number {TrackingNumber}, estimated delivery {EstimatedDeliveryDate}; replied ShipmentArranged.",
             shipment.Id,
+            command.OrderId,
             trackingNumber,
             estimatedDeliveryDate);
     }

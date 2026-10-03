@@ -13,27 +13,27 @@ builder.Services.AddInventoryWorker(builder.Configuration);
 
 builder.Services.AddMassTransit(x =>
 {
-    x.AddConsumer<OrderPlacedConsumer, OrderPlacedConsumerDefinition>();
+    x.AddConsumer<ReserveInventoryConsumer, ReserveInventoryConsumerDefinition>();
+    x.AddConsumer<ReleaseInventoryConsumer, ReleaseInventoryConsumerDefinition>();
 
     x.UsingAzureServiceBus((context, cfg) =>
     {
         cfg.UseServiceBusEmulatorHost(context);
 
-        // TODO(Milestone 4): temporary stand-in. The saga takes over order-placed-trigger; this
-        // explicit endpoint (and OrderPlacedConsumer's place on it) goes away then.
-        cfg.WorkerReceiveEndpoint<OrderPlacedConsumer>(
+        // The saga sends both commands to inventory-queue (Milestone 4).
+        cfg.WorkerReceiveEndpoint<ReserveInventoryConsumer, ReleaseInventoryConsumer>(
             context,
-            context.GetRequiredService<IOptions<WorkerOptions>>().Value.OrderPlacedQueue);
+            context.GetRequiredService<IOptions<WorkerOptions>>().Value.InventoryQueue);
     });
 });
 
 builder.Services.AddHealthChecks()
-    .AddServiceBusQueueCheck(builder.Configuration["Worker:OrderPlacedQueue"] ?? "order-placed-trigger", tags: ["ready"])
+    .AddServiceBusQueueCheck(builder.Configuration["Worker:InventoryQueue"] ?? "inventory-queue", tags: ["ready"])
     .AddDownstreamApiChecks(tags: ["ready"]);
 
 var app = builder.Build();
 
-// Health endpoints only: this host exists to run the consumer, not to serve an API.
+// Health endpoints only: this host exists to run the consumers, not to serve an API.
 app.MapWorkerHealthEndpoints();
 
 app.Run();

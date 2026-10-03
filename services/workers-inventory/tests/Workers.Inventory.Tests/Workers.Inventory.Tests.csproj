@@ -24,6 +24,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Test doubles shared by the worker test projects (stub API handler, capturing logger,
+         shrunk resilience settings). Since Milestone 4 this project uses them too, instead of its
+         own Milestone 3c copies. -->
+    <Compile Include="..\..\..\shared-building-blocks\tests\WorkerTestSupport.cs" Link="WorkerTestSupport.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- WorkerOptions.MaxDeliveryCount must match the real queue definition. -->
     <Content Include="..\..\..\..\infra\servicebus-config\Config.json" Link="servicebus-config\Config.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

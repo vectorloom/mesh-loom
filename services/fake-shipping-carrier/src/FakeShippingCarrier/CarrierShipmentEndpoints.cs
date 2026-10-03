@@ -1,6 +1,7 @@
 using BuildingBlocks.ServiceAuth;
 using FakeShippingCarrier.Contracts;
 using FluentValidation;
+using Microsoft.Extensions.Options;
 
 namespace FakeShippingCarrier;
 
@@ -15,6 +16,7 @@ public static class CarrierShipmentEndpoints
             HttpRequest httpRequest,
             IValidator<CreateCarrierShipmentRequest> validator,
             CarrierShipmentService carrier,
+            IOptionsMonitor<ShippingCarrierOptions> options,
             CancellationToken cancellationToken) =>
         {
             if (!httpRequest.Headers.TryGetValue(IdempotencyKeyHeader, out var values) || string.IsNullOrWhiteSpace(values.FirstOrDefault()))
@@ -31,6 +33,14 @@ public static class CarrierShipmentEndpoints
                 return Results.ValidationProblem(validation.ToDictionary());
             }
 
+            if (options.CurrentValue.RejectAllShipments)
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status422UnprocessableEntity,
+                    title: "Shipment rejected by the carrier.",
+                    detail: "The carrier cannot deliver to this address (ShippingCarrier:RejectAllShipments is on).");
+            }
+
             var result = carrier.Create(values.First()!, request);
             return Results.Ok(result);
         })
@@ -38,7 +48,8 @@ public static class CarrierShipmentEndpoints
         .ProducesProblem(StatusCodes.Status401Unauthorized)
         .WithName("CreateCarrierShipment")
         .WithSummary("Book a carrier shipment. Idempotent via the Idempotency-Key header.")
-        .Produces<CarrierShipmentResult>();
+        .Produces<CarrierShipmentResult>()
+        .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         return group;
     }

@@ -6,7 +6,6 @@ namespace Workers.Payment;
 /// settings plus the queue it listens on.</summary>
 public sealed class WorkerOptions : WorkerEndpointOptions
 {
-    /// <summary>The queue ChargePaymentConsumer listens on, where Workers.Inventory sends
-    /// ChargePayment.</summary>
+    /// <summary>The queue the saga sends ChargePayment and RefundPayment to (Milestone 4).</summary>
     public string PaymentQueue { get; set; } = "payment-queue";
 }

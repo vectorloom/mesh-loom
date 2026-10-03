@@ -14,11 +14,13 @@ builder.Services.AddPaymentWorker(builder.Configuration);
 builder.Services.AddMassTransit(x =>
 {
     x.AddConsumer<ChargePaymentConsumer, ChargePaymentConsumerDefinition>();
+    x.AddConsumer<RefundPaymentConsumer, RefundPaymentConsumerDefinition>();
 
     x.UsingAzureServiceBus((context, cfg) =>
     {
         cfg.UseServiceBusEmulatorHost(context);
-        cfg.WorkerReceiveEndpoint<ChargePaymentConsumer>(
+        // The saga sends both commands to payment-queue (Milestone 4).
+        cfg.WorkerReceiveEndpoint<ChargePaymentConsumer, RefundPaymentConsumer>(
             context,
             context.GetRequiredService<IOptions<WorkerOptions>>().Value.PaymentQueue);
     });
@@ -30,7 +32,7 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
-// Health endpoints only: this host exists to run the consumer, not to serve an API.
+// Health endpoints only: this host exists to run the consumers, not to serve an API.
 app.MapWorkerHealthEndpoints();
 
 app.Run();

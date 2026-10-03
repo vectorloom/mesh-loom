@@ -1,5 +1,5 @@
 # Build context: repo root (see docs/coding-standards.md, "Docker build context") -- this
-# service references Contracts projects from inventory-api and orders-api plus three
+# service references Inventory.Contracts plus three
 # shared-building-blocks projects, all outside services/workers-inventory.
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
@@ -8,7 +8,6 @@ COPY Directory.Build.props Directory.Packages.props global.json ./
 
 COPY services/workers-inventory/src/Workers.Inventory/Workers.Inventory.csproj services/workers-inventory/src/Workers.Inventory/
 COPY services/inventory-api/src/Inventory.Contracts/Inventory.Contracts.csproj services/inventory-api/src/Inventory.Contracts/
-COPY services/orders-api/src/Orders.Contracts/Orders.Contracts.csproj services/orders-api/src/Orders.Contracts/
 COPY services/shared-building-blocks/src/BuildingBlocks.Messaging/BuildingBlocks.Messaging.csproj services/shared-building-blocks/src/BuildingBlocks.Messaging/
 COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/BuildingBlocks.ServiceAuth.csproj services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/Integration.EventBus/Integration.EventBus.csproj services/shared-building-blocks/src/Integration.EventBus/
@@ -16,7 +15,6 @@ RUN dotnet restore services/workers-inventory/src/Workers.Inventory/Workers.Inve
 
 COPY services/workers-inventory/src/ services/workers-inventory/src/
 COPY services/inventory-api/src/Inventory.Contracts/ services/inventory-api/src/Inventory.Contracts/
-COPY services/orders-api/src/Orders.Contracts/ services/orders-api/src/Orders.Contracts/
 COPY services/shared-building-blocks/src/BuildingBlocks.Messaging/ services/shared-building-blocks/src/BuildingBlocks.Messaging/
 COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/Integration.EventBus/ services/shared-building-blocks/src/Integration.EventBus/

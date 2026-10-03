@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -35,6 +36,8 @@ public static class WorkerConsumerPipeline
     public static readonly TimeSpan RetryIntervalIncrement = TimeSpan.FromMilliseconds(200);
     public const int RetryLimit = 2;
 
+    private static readonly ConditionalWeakTable<IReceiveEndpointConfigurator, OrderIdExtractors> AlertOrderIdExtractors = new();
+
     /// <summary>
     /// Applies the worker pipeline to one consumer. Call from
     /// ConsumerDefinition.ConfigureConsumer; <paramref name="orderIdOf"/> extracts the OrderId the
@@ -56,11 +59,20 @@ public static class WorkerConsumerPipeline
         // section 2a). Our topology is queue-only and declared in Config.json anyway.
         endpointConfigurator.PublishFaults = false;
 
-        endpointConfigurator.UseFilter(new DeadLetterAlertFilter(
-            context.GetRequiredService<ILoggerFactory>().CreateLogger<DeadLetterAlertFilter>(),
-            queueName,
-            options.MaxDeliveryCount,
-            orderIdOf));
+        // One alert filter per endpoint, however many consumers share it (inventory-queue and
+        // payment-queue each carry a command and its compensation since Milestone 4). A second
+        // filter would log MessageDeadLettered twice. Each consumer adds how to find the OrderId
+        // in its own message type.
+        AlertOrderIdExtractors.GetValue(endpointConfigurator, endpoint =>
+        {
+            var extractors = new OrderIdExtractors();
+            endpoint.UseFilter(new DeadLetterAlertFilter(
+                context.GetRequiredService<ILoggerFactory>().CreateLogger<DeadLetterAlertFilter>(),
+                queueName,
+                options.MaxDeliveryCount,
+                extractors.OrderIdOf));
+            return extractors;
+        }).Add(orderIdOf);
 
         // Redelivery, retry and outbox go on the consumer's pipe, which runs inside the endpoint's
         // consume pipe, so the alert filter above is guaranteed to sit outside all of them. (With
@@ -89,6 +101,18 @@ public static class WorkerConsumerPipeline
     }
 }
 
+/// <summary>The OrderId extractors of every consumer on one endpoint; the first that recognizes
+/// the message wins.</summary>
+internal sealed class OrderIdExtractors
+{
+    private readonly List<Func<ConsumeContext, Guid?>> _extractors = [];
+
+    public void Add(Func<ConsumeContext, Guid?> extractor) => _extractors.Add(extractor);
+
+    public Guid? OrderIdOf(ConsumeContext context) =>
+        _extractors.Select(extract => extract(context)).FirstOrDefault(orderId => orderId is not null);
+}
+
 public static class WorkerReceiveEndpointExtensions
 {
     /// <summary>
@@ -100,7 +124,32 @@ public static class WorkerReceiveEndpointExtensions
         this IServiceBusBusFactoryConfigurator cfg,
         IBusRegistrationContext context,
         string queueName)
-        where TConsumer : class, IConsumer
+        where TConsumer : class, IConsumer =>
+        cfg.WorkerReceiveEndpoint(context, queueName, e => e.ConfigureConsumer<TConsumer>(context));
+
+    /// <summary>
+    /// The same endpoint hosting two consumers, for a queue that carries a command and its
+    /// compensating command (inventory-queue: ReserveInventory and ReleaseInventory;
+    /// payment-queue: ChargePayment and RefundPayment). Both definitions apply the worker
+    /// pipeline; it adds the dead-letter alert filter only once per endpoint.
+    /// </summary>
+    public static void WorkerReceiveEndpoint<TConsumer1, TConsumer2>(
+        this IServiceBusBusFactoryConfigurator cfg,
+        IBusRegistrationContext context,
+        string queueName)
+        where TConsumer1 : class, IConsumer
+        where TConsumer2 : class, IConsumer =>
+        cfg.WorkerReceiveEndpoint(context, queueName, e =>
+        {
+            e.ConfigureConsumer<TConsumer1>(context);
+            e.ConfigureConsumer<TConsumer2>(context);
+        });
+
+    private static void WorkerReceiveEndpoint(
+        this IServiceBusBusFactoryConfigurator cfg,
+        IBusRegistrationContext context,
+        string queueName,
+        Action<IServiceBusReceiveEndpointConfigurator> configureConsumers)
     {
         cfg.ReceiveEndpoint(queueName, e =>
         {
@@ -116,7 +165,7 @@ public static class WorkerReceiveEndpointExtensions
             e.ConfigureDeadLetterQueueErrorTransport();
             e.ConfigureDeadLetterQueueDeadLetterTransport();
 
-            e.ConfigureConsumer<TConsumer>(context);
+            configureConsumers(e);
         });
     }
 }

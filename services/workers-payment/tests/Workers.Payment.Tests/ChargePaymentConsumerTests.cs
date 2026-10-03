@@ -5,6 +5,7 @@ using BuildingBlocks.Messaging.Workers;
 using FakePaymentGateway.Contracts;
 using Integration.EventBus.Commands;
 using Integration.EventBus.Events;
+using Integration.EventBus.Replies;
 using MassTransit;
 using MeshLoom.Testing.Workers;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,20 +17,22 @@ namespace Workers.Payment.Tests;
 
 /// <summary>
 /// ChargePaymentConsumer through its real middleware and HttpClient pipelines (see
-/// <see cref="WorkerTestHost"/>). No containers: FakePaymentGateway's idempotency and Orders.Api's
-/// transition table have their own tests. These pin down the worker's side of the contract:
-/// what it calls, what it sends, what it logs, and how it behaves when a call fails.
+/// <see cref="WorkerTestHost"/>). No containers: FakePaymentGateway's idempotency has its own
+/// tests. These pin down the worker's side of the contract since Milestone 4: what it calls, the
+/// reply it sends to the saga (and that it sends nothing else), what it logs, and how it behaves
+/// when a call fails.
 /// </summary>
 public class ChargePaymentConsumerTests
 {
     private const string FullToken = "pm_test_visa_4242424242424242";
 
     [Fact]
-    public async Task Approved_ChargesWithOrderIdAsIdempotencyKey_MarksPaymentCharged_AndSendsOneArrangeShipment()
+    public async Task Approved_ChargesWithOrderIdAsIdempotencyKey_AndRepliesPaymentCharged_AndNothingElse()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
-        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charge(command, ChargeStatus.Approved));
+        var chargeId = Guid.NewGuid();
+        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charge(command, ChargeStatus.Approved, chargeId: chargeId));
 
         await host.DeliverAsync(command);
 
@@ -45,25 +48,20 @@ public class ChargePaymentConsumerTests
             Assert.Equal(FullToken, body.RootElement.GetProperty("cardToken").GetString());
         }
 
-        var statusUpdate = Assert.Single(host.OrdersApi.Requests);
-        Assert.Equal(HttpMethod.Put, statusUpdate.Method);
-        Assert.Equal($"/v1/internal/orders/{command.OrderId}/status", statusUpdate.Path);
-        Assert.Equal(WorkerTestSettings.ApiKey, statusUpdate.ApiKey);
-        Assert.Equal("PaymentCharged", StatusIn(statusUpdate));
+        var reply = Assert.Single(host.Harness.Sent.Select<PaymentCharged>().ToList());
+        Assert.Equal("/fulfillment-replies", reply.Context.DestinationAddress!.AbsolutePath);
+        Assert.Equal(command.OrderId, reply.Context.CorrelationId);
+        Assert.Equal(new PaymentCharged(command.OrderId, command.CommandId, chargeId), reply.Context.Message);
 
-        var sent = Assert.Single(SentArrangeShipments(host));
-        Assert.Equal("/shipping-queue", sent.Context.DestinationAddress!.AbsolutePath);
-        Assert.Equal(command.OrderId, sent.Context.CorrelationId);
-        var shipment = sent.Context.Message;
-        Assert.Equal(command.OrderId, shipment.OrderId);
-        Assert.Equal(command.RecipientName, shipment.RecipientName);
-        Assert.Equal(command.ShippingAddress, shipment.ShippingAddress);
-        Assert.Equal(ChargePaymentConsumer.ArrangeShipmentCommandId(command.OrderId), shipment.CommandId);
+        // A task executor since Milestone 4: no ArrangeShipment, no other message (besides the
+        // test's own ChargePayment, which the harness records too).
+        Assert.Empty(host.Harness.Sent.Select<ArrangeShipment>().ToList());
+        Assert.Single(host.Harness.Sent.Select<object>(m => m.MessageType != typeof(ChargePayment)).ToList());
         Assert.Empty(DeadLettered(host));
     }
 
     [Fact]
-    public async Task Declined_MarksOrderFailedWithTheDeclineReason_AndSendsNothing()
+    public async Task Declined_RepliesPaymentDeclinedWithTheReason_AsABusinessOutcome_NotAFault()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
@@ -71,37 +69,20 @@ public class ChargePaymentConsumerTests
 
         await host.DeliverAsync(command);
 
-        var statusUpdate = Assert.Single(host.OrdersApi.Requests);
-        Assert.Equal("Failed", StatusIn(statusUpdate));
-        Assert.Equal("Amount exceeds the gateway's limit.", ReasonIn(statusUpdate));
-        Assert.Empty(SentArrangeShipments(host));
-        Assert.Empty(DeadLettered(host));
-    }
-
-    [Fact]
-    public async Task StaleRedelivery_StatusUpdate422_IsAcknowledgedWithoutRetryOrArrangeShipment()
-    {
-        await using var host = await WorkerTestHost.StartAsync();
-        var command = NewCommand();
-        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charge(command, ChargeStatus.Approved));
-        host.OrdersApi.Respond = (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.UnprocessableEntity));
-
-        await host.DeliverAsync(command);
-
+        var reply = Assert.Single(host.Harness.Sent.Select<PaymentDeclined>().ToList());
+        Assert.Equal(new PaymentDeclined(command.OrderId, command.CommandId, "Amount exceeds the gateway's limit."), reply.Context.Message);
         Assert.Single(host.PaymentGateway.Requests);
-        Assert.Single(host.OrdersApi.Requests);
-        Assert.Empty(SentArrangeShipments(host));
         Assert.Empty(Faults(host));
         Assert.Empty(DeadLettered(host));
-        Assert.Contains(host.Logs.Entries, e => e.EventId == MessagingLogEvents.StepAlreadyDone);
     }
 
     [Fact]
-    public async Task SameMessageDeliveredTwice_UsesSameIdempotencyKey_AndNeitherDeliveryFaults()
+    public async Task SameMessageDeliveredTwice_UsesSameIdempotencyKey_AndRepliesIdentically()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
-        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charge(command, ChargeStatus.Approved));
+        var chargeId = Guid.NewGuid();
+        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charge(command, ChargeStatus.Approved, chargeId: chargeId));
 
         await host.SendAsync(command);
         await host.SendAsync(command);
@@ -112,11 +93,10 @@ public class ChargePaymentConsumerTests
         Assert.Equal(2, host.PaymentGateway.Requests.Count);
         Assert.All(host.PaymentGateway.Requests, r => Assert.Equal(command.OrderId.ToString(), r.IdempotencyKey));
 
-        // One ArrangeShipment per delivery at most, and both copies carry the same CommandId so
-        // the shipping step can recognize the duplicate.
-        var sent = SentArrangeShipments(host);
-        Assert.Equal(2, sent.Count);
-        Assert.Single(sent.Select(s => s.Context.Message.CommandId).Distinct());
+        // Two identical replies: the saga takes the first and ignores the other.
+        var replies = host.Harness.Sent.Select<PaymentCharged>().Select(s => s.Context.Message).ToList();
+        Assert.Equal(2, replies.Count);
+        Assert.Single(replies.Distinct());
         Assert.Empty(Faults(host));
         Assert.Empty(DeadLettered(host));
     }
@@ -138,7 +118,7 @@ public class ChargePaymentConsumerTests
             Assert.Equal(WorkerTestSettings.ApiKey, r.ApiKey);
             Assert.Equal(command.OrderId.ToString(), r.IdempotencyKey);
         });
-        Assert.Single(SentArrangeShipments(host));
+        Assert.Single(host.Harness.Sent.Select<PaymentCharged>().ToList());
         Assert.Empty(Faults(host));
     }
 
@@ -168,7 +148,7 @@ public class ChargePaymentConsumerTests
     }
 
     [Fact]
-    public async Task PersistentGateway503_IsDeadLetteredOnceAfterRetriesAndDelayedRedeliveries()
+    public async Task PersistentGateway503_IsDeadLetteredOnceAfterRetriesAndDelayedRedeliveries_WithoutAReply()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
@@ -179,10 +159,11 @@ public class ChargePaymentConsumerTests
         var deliveries = 1 + WorkerTestSettings.DelayedRedeliveryIntervals.Length;
         var messageAttempts = 1 + WorkerConsumerPipeline.RetryLimit;
         Assert.Equal(deliveries * messageAttempts * (1 + WorkerTestSettings.HttpMaxRetryAttempts), host.PaymentGateway.Requests.Count);
-        Assert.Empty(host.OrdersApi.Requests);
-        Assert.Empty(SentArrangeShipments(host));
+        Assert.Empty(host.Harness.Sent.Select<IFulfillmentReply>().ToList());
         Assert.Empty(host.Harness.Published.Select<Fault<ChargePayment>>().ToList());
 
+        // Exactly one alert, although payment-queue's endpoint hosts two consumers, each applying
+        // the worker pipeline.
         var alert = Assert.Single(DeadLettered(host));
         Assert.Contains(command.OrderId.ToString(), alert.Message);
         Assert.Contains("payment-queue", alert.Message);
@@ -203,8 +184,7 @@ public class ChargePaymentConsumerTests
         await host.DeliverAsync(command);
 
         Assert.Equal(callsInFirstDelivery + 1, host.PaymentGateway.Requests.Count);
-        Assert.Equal("PaymentCharged", StatusIn(Assert.Single(host.OrdersApi.Requests)));
-        Assert.Single(SentArrangeShipments(host));
+        Assert.Single(host.Harness.Sent.Select<PaymentCharged>().ToList());
         Assert.Empty(DeadLettered(host));
     }
 
@@ -222,7 +202,7 @@ public class ChargePaymentConsumerTests
     }
 
     [Fact]
-    public async Task FaultAfterTheSend_InMemoryOutboxDiscardsArrangeShipment()
+    public async Task FaultAfterTheReply_InMemoryOutboxDiscardsIt()
     {
         var filter = new ThrowAfterConsumeFilter<ChargePaymentConsumer>();
         await using var host = await WorkerTestHost.StartAsync(consumer => consumer.UseFilter(filter));
@@ -233,7 +213,7 @@ public class ChargePaymentConsumerTests
 
         var attempts = (1 + WorkerTestSettings.DelayedRedeliveryIntervals.Length) * (1 + WorkerConsumerPipeline.RetryLimit);
         Assert.Equal(attempts, filter.ConsumerCompletions);
-        Assert.Empty(SentArrangeShipments(host));
+        Assert.Empty(host.Harness.Sent.Select<PaymentCharged>().ToList());
         Assert.Single(DeadLettered(host));
     }
 
@@ -254,25 +234,22 @@ public class ChargePaymentConsumerTests
     [Fact]
     public async Task TheFullPaymentTokenNeverAppearsInAnyLogOutput()
     {
-        // Every path that logs: approval, decline, an already-done 422, and a dead-lettered
-        // failure (whose exception is logged too), with every category captured at Debug.
+        // Every path that logs: approval, decline, and a dead-lettered failure (whose exception
+        // is logged too), with every category captured at Debug.
         await using var host = await WorkerTestHost.StartAsync();
         var approved = NewCommand();
         var declined = NewCommand();
-        var alreadyDone = NewCommand();
         var failing = NewCommand();
         host.PaymentGateway.Respond = (request, _, _) =>
         {
             var orderId = JsonDocument.Parse(request.Body).RootElement.GetProperty("orderId").GetGuid();
             return Task.FromResult(
-                orderId == approved.OrderId || orderId == alreadyDone.OrderId ? Charge(approved with { OrderId = orderId }, ChargeStatus.Approved)
+                orderId == approved.OrderId ? Charge(approved, ChargeStatus.Approved)
                 : orderId == declined.OrderId ? Charge(declined, ChargeStatus.Declined, "Card declined by issuer.")
                 : new HttpResponseMessage(HttpStatusCode.BadRequest));
         };
-        host.OrdersApi.Respond = (request, _, _) => Task.FromResult(new HttpResponseMessage(
-            request.Path.Contains(alreadyDone.OrderId.ToString()) ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.OK));
 
-        foreach (var command in new[] { approved, declined, alreadyDone, failing })
+        foreach (var command in new[] { approved, declined, failing })
         {
             await host.SendAsync(command);
         }
@@ -298,7 +275,7 @@ public class ChargePaymentConsumerTests
     {
         var orderId = Guid.NewGuid();
         return new ChargePayment(
-            Guid.NewGuid(),
+            CommandIds.For<ChargePayment>(orderId),
             orderId,
             59.97m,
             FullToken,
@@ -306,23 +283,14 @@ public class ChargePaymentConsumerTests
             "1 Analytical Engine Way");
     }
 
-    private static HttpResponseMessage Charge(ChargePayment command, ChargeStatus status, string? declineReason = null) =>
+    private static HttpResponseMessage Charge(ChargePayment command, ChargeStatus status, string? declineReason = null, Guid? chargeId = null) =>
         StubApiHandler.Json(HttpStatusCode.OK, new ChargeResult(
-            Guid.NewGuid(),
+            chargeId ?? Guid.NewGuid(),
             command.OrderId,
             status,
             command.Amount,
             PaymentMethodTokenMasking.Mask(command.PaymentMethodToken)!,
             declineReason));
-
-    private static string? StatusIn(RecordedRequest request) =>
-        JsonDocument.Parse(request.Body).RootElement.GetProperty("status").GetString();
-
-    private static string? ReasonIn(RecordedRequest request) =>
-        JsonDocument.Parse(request.Body).RootElement.GetProperty("reason").GetString();
-
-    private static List<MassTransit.Testing.ISentMessage<ArrangeShipment>> SentArrangeShipments(WorkerTestHost host) =>
-        host.Harness.Sent.Select<ArrangeShipment>().ToList();
 
     /// <summary>Deliveries whose consume ended in an exception. The harness records one entry per
     /// MessageId, so for a transient failure that went through delayed redelivery, assert on

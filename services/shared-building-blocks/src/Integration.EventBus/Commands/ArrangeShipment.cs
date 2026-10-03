@@ -1,17 +1,17 @@
 namespace Integration.EventBus.Commands;
 
 /// <summary>
-/// Tells the shipping worker to ship an order. Sent by Workers.Payment to the single named queue
-/// "shipping-queue" once the payment is approved and the order is PaymentCharged. It's a command
-/// to one processor, sent and never published (see <see cref="IIntegrationCommand"/>). The
-/// sender sets MassTransit's CorrelationId to <see cref="OrderId"/>, and derives
-/// <see cref="CommandId"/> deterministically from the OrderId (as with
-/// <see cref="ChargePayment"/>), so a redelivery that re-sends it produces an identical copy.
-/// Additive-only versioning, like events.
+/// Tells the shipping worker to ship an order. Sent by the Order Fulfillment saga (Milestone 4;
+/// by Workers.Payment in Milestone 3) to the single named queue "shipping-queue" once the payment
+/// is charged. It's a command to one processor, sent and never published (see
+/// <see cref="IIntegrationCommand"/>). The worker answers <see cref="Replies.ShipmentArranged"/> or
+/// <see cref="Replies.ShipmentFailed"/> on fulfillment-replies. The sender sets CorrelationId =
+/// <see cref="OrderId"/> and <see cref="CommandId"/> = <see cref="CommandIds.For{TCommand}"/>, so a
+/// re-sent copy is identical. Additive-only versioning, like events.
 /// </summary>
-/// <param name="RecipientName">Carried over from <see cref="ChargePayment"/>, because the
-/// shipping step can't fetch it back from Orders.Api.</param>
-/// <param name="ShippingAddress">Carried over from <see cref="ChargePayment"/>.</param>
+/// <param name="RecipientName">From the order, because the shipping step can't fetch it back
+/// from Orders.Api.</param>
+/// <param name="ShippingAddress">From the order.</param>
 public sealed record ArrangeShipment(
     Guid CommandId,
     Guid OrderId,

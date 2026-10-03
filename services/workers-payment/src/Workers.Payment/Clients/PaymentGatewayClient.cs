@@ -32,4 +32,35 @@ public sealed class PaymentGatewayClient(HttpClient http)
         return await response.Content.ReadFromJsonAsync<ChargeResult>(cancellationToken)
             ?? throw new NonTransientDownstreamException("FakePaymentGateway returned an empty charge result.", response.StatusCode);
     }
+
+    /// <summary>
+    /// GET /v1/charges?orderId= -- every charge recorded for the order with its current status;
+    /// empty when it was never charged. Refunds find their charges this way and never re-POST a
+    /// charge, which would charge an order that was never charged.
+    /// </summary>
+    public async Task<IReadOnlyList<ChargeResult>> ListChargesAsync(Guid orderId, CancellationToken cancellationToken)
+    {
+        using var response = await http.GetAsync($"v1/charges?orderId={orderId}", cancellationToken);
+        DownstreamResponse.ThrowIfFailed(response, "FakePaymentGateway GET /v1/charges?orderId=");
+
+        return await response.Content.ReadFromJsonAsync<List<ChargeResult>>(cancellationToken)
+            ?? throw new NonTransientDownstreamException("FakePaymentGateway returned an empty charge list.", response.StatusCode);
+    }
+
+    /// <summary>POST /v1/charges/{id}/refund (full amount). Idempotent by the Idempotency-Key
+    /// header. A 404 (unknown charge) is non-transient.</summary>
+    public async Task<RefundResult> RefundAsync(Guid chargeId, string idempotencyKey, CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, $"v1/charges/{chargeId}/refund")
+        {
+            Content = JsonContent.Create(new RefundRequest()),
+        };
+        message.Headers.Add(IdempotencyKeyHeader, idempotencyKey);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        DownstreamResponse.ThrowIfFailed(response, "FakePaymentGateway POST /v1/charges/{id}/refund");
+
+        return await response.Content.ReadFromJsonAsync<RefundResult>(cancellationToken)
+            ?? throw new NonTransientDownstreamException("FakePaymentGateway returned an empty refund result.", response.StatusCode);
+    }
 }

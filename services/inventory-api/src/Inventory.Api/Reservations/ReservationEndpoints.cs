@@ -40,6 +40,32 @@ public static class ReservationEndpoints
         .Produces<ReservationResult>(StatusCodes.Status422UnprocessableEntity)
         .ProducesProblem(StatusCodes.Status409Conflict);
 
+        group.MapGet("/reservations", async (
+            Guid? orderId,
+            ReservationService reservations,
+            CancellationToken cancellationToken) =>
+        {
+            if (orderId is null || orderId == Guid.Empty)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["orderId"] = ["The orderId query parameter is required."],
+                });
+            }
+
+            var reservation = await reservations.FindByOrderAsync(orderId.Value, cancellationToken);
+            return reservation is null
+                ? Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No reservation for this order.")
+                : Results.Ok(reservation);
+        })
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .WithName("FindReservationByOrder")
+        .WithSummary("The reservation recorded for an order (GET /v1/reservations?orderId=...), so compensation can release by OrderId without creating one.")
+        .Produces<ReservationResult>()
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status404NotFound);
+
         group.MapPost("/reservations/{id:guid}/release", async (
             Guid id,
             ReservationService reservations,

@@ -86,6 +86,12 @@ public class PaymentGatewayService(ILogger<PaymentGatewayService> logger, IOptio
 
     public bool ChargeExists(Guid chargeId) => _chargesById.ContainsKey(chargeId);
 
+    /// <summary>Every charge recorded for an order (approved, declined or refunded), with its
+    /// current status. Empty when the order was never charged. Read-only: it never creates a
+    /// charge. A linear scan, which is fine for an in-memory stand-in.</summary>
+    public IReadOnlyList<ChargeResult> ChargesForOrder(Guid orderId) =>
+        _chargesById.Values.Where(charge => charge.OrderId == orderId).ToList();
+
     /// <summary>Culture-invariant, two decimals, explicit currency code: "5000.00 USD".</summary>
     public static string FormatAmount(decimal amount) =>
         string.Create(CultureInfo.InvariantCulture, $"{amount:0.00} {CurrencyCode}");

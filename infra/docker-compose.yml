@@ -251,6 +251,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Fault injection for the saga's shipping-failure check (docs/architecture.md section 10):
+      # SHIPPING_CARRIER_REJECT_ALL=true in infra/.env (or the shell) makes every booking a 422.
+      ShippingCarrier__RejectAllShipments: ${SHIPPING_CARRIER_REJECT_ALL:-false}
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5105:8080"
@@ -296,23 +299,20 @@ services:
       retries: 5
       start_period: 30s
 
-  # --- Processing layer (Milestone 3c) ---
-  # First real worker: consumes order-placed-trigger (temporary until the Milestone 4 saga takes
-  # that queue), reserves stock via Inventory.Api, updates the order via Orders.Api's internal
-  # endpoint, and sends ChargePayment to payment-queue. Exposes only /health and /health/ready.
+  # --- Processing layer (Milestone 3c; task executors for the saga since Milestone 4) ---
+  # Consumes ReserveInventory and ReleaseInventory from inventory-queue, reserves or releases stock
+  # via Inventory.Api, and replies on fulfillment-replies. The saga owns the order's status, so no
+  # worker calls Orders.Api any more. Exposes only /health and /health/ready.
   workers-inventory:
     build:
       context: ..
       dockerfile: services/workers-inventory/Dockerfile
     container_name: mesh-loom-workers-inventory
     depends_on:
-      # The emulator image has no shell, so it can't have a healthcheck (see above); orders-api
-      # being healthy already implies Service Bus is reachable, since its readiness probes it.
+      # The emulator image has no shell, so it can't have a healthcheck (see above).
       servicebus-emulator:
         condition: service_started
       inventory-api:
-        condition: service_healthy
-      orders-api:
         condition: service_healthy
       seq:
         condition: service_started
@@ -322,7 +322,6 @@ services:
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       InventoryApi__BaseUrl: http://inventory-api:8080
-      OrdersApi__BaseUrl: http://orders-api:8080
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5107:8080"
@@ -334,9 +333,9 @@ services:
       start_period: 30s
 
   # --- Processing layer (Milestone 3d) ---
-  # Consumes ChargePayment from payment-queue, charges FakePaymentGateway (Idempotency-Key =
-  # OrderId), marks the order PaymentCharged (or Failed on a decline) and sends ArrangeShipment to
-  # shipping-queue. Same host shape as workers-inventory: only /health and /health/ready.
+  # Consumes ChargePayment and RefundPayment from payment-queue: charges FakePaymentGateway
+  # (Idempotency-Key = OrderId) or refunds the order's charges, and replies on
+  # fulfillment-replies. Same host shape as workers-inventory: only /health and /health/ready.
   workers-payment:
     build:
       context: ..
@@ -348,8 +347,6 @@ services:
         condition: service_started
       fake-payment-gateway:
         condition: service_healthy
-      orders-api:
-        condition: service_healthy
       seq:
         condition: service_started
     environment:
@@ -358,7 +355,6 @@ services:
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       PaymentGateway__BaseUrl: http://fake-payment-gateway:8080
-      OrdersApi__BaseUrl: http://orders-api:8080
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5108:8080"
@@ -371,7 +367,7 @@ services:
 
   # Consumes ArrangeShipment from shipping-queue: creates the shipment in Shipping.Api, books it
   # with FakeShippingCarrier (Idempotency-Key = ShipmentId), records the tracking number in
-  # Shipping.Api and marks the order Shipped. Same host shape as the other workers.
+  # Shipping.Api and replies on fulfillment-replies. Same host shape as the other workers.
   workers-shipping:
     build:
       context: ..
@@ -385,8 +381,6 @@ services:
         condition: service_healthy
       fake-shipping-carrier:
         condition: service_healthy
-      orders-api:
-        condition: service_healthy
       seq:
         condition: service_started
     environment:
@@ -396,7 +390,6 @@ services:
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ShippingApi__BaseUrl: http://shipping-api:8080
       ShippingCarrier__BaseUrl: http://fake-shipping-carrier:8080
-      OrdersApi__BaseUrl: http://orders-api:8080
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5109:8080"

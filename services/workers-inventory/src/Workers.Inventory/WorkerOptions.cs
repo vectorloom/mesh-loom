@@ -6,9 +6,7 @@ namespace Workers.Inventory;
 /// settings plus the queue it listens on.</summary>
 public sealed class WorkerOptions : WorkerEndpointOptions
 {
-    /// <summary>
-    /// The queue OrderPlacedConsumer listens on. TODO(Milestone 4): temporary. The saga takes
-    /// over order-placed-trigger and this worker moves to its own command queue.
-    /// </summary>
-    public string OrderPlacedQueue { get; set; } = "order-placed-trigger";
+    /// <summary>The queue the saga sends ReserveInventory and ReleaseInventory to (Milestone 4).
+    /// Until then this worker consumed order-placed-trigger as a stand-in.</summary>
+    public string InventoryQueue { get; set; } = "inventory-queue";
 }

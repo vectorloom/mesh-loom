@@ -37,6 +37,20 @@ public static class ChargeEndpoints
         .WithSummary("Charge a card. Idempotent via the Idempotency-Key header, like Stripe.")
         .Produces<ChargeResult>();
 
+        group.MapGet("/charges", (Guid? orderId, PaymentGatewayService gateway) =>
+            orderId is null || orderId == Guid.Empty
+                ? Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["orderId"] = ["The orderId query parameter is required."],
+                })
+                : Results.Ok(gateway.ChargesForOrder(orderId.Value)))
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .WithName("ListChargesForOrder")
+        .WithSummary("Every charge recorded for an order (GET /v1/charges?orderId=...), so a refund can be keyed by OrderId without re-POSTing the charge. An empty list means it was never charged.")
+        .Produces<IReadOnlyList<ChargeResult>>()
+        .ProducesValidationProblem();
+
         group.MapPost("/charges/{id:guid}/refund", (
             Guid id,
             RefundRequest? request,

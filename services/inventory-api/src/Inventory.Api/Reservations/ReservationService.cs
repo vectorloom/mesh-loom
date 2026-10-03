@@ -82,6 +82,20 @@ public class ReservationService(InventoryDbContext db)
             : new ReserveOutcome.InsufficientStock(ToResult(reservation));
     }
 
+    /// <summary>
+    /// The reservation recorded for an order, whatever its status, or null when that order never
+    /// asked for one. Read-only, so the saga's compensation can find a reservation by OrderId
+    /// without POSTing a reservation request, which would create one if none existed.
+    /// </summary>
+    public async Task<ReservationResult?> FindByOrderAsync(Guid orderId, CancellationToken cancellationToken = default)
+    {
+        var reservation = await db.StockReservations
+            .AsNoTracking()
+            .Include(r => r.Lines)
+            .SingleOrDefaultAsync(r => r.OrderId == orderId, cancellationToken);
+        return reservation is null ? null : ToResult(reservation);
+    }
+
     public async Task<ReleaseOutcome> ReleaseAsync(Guid reservationId, CancellationToken cancellationToken = default)
     {
         var reservation = await db.StockReservations

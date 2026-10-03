@@ -16,6 +16,7 @@ builder.Host.UseSerilog((context, services, configuration) => configuration
 
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<CarrierShipmentService>();
+builder.Services.Configure<ShippingCarrierOptions>(builder.Configuration.GetSection(ShippingCarrierOptions.SectionName));
 builder.Services.AddValidatorsFromAssemblyContaining<CreateCarrierShipmentRequestValidator>();
 
 // Single hand-registered "v1" Swagger doc below -- no per-version auto-discovery

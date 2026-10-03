@@ -1,5 +1,8 @@
+using Integration.EventBus;
+using Integration.EventBus.Commands;
 using MassTransit;
 using MassTransit.Testing;
+using MeshLoom.Testing.Workers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -9,36 +12,24 @@ using Workers.Inventory.Consumers;
 namespace Workers.Inventory.Tests;
 
 /// <summary>
-/// The worker's real registrations (AddInventoryWorker: typed clients, key handler, standard
-/// resilience pipeline; OrderPlacedConsumerDefinition: dead-letter alert filter, delayed
-/// redelivery, retry, in-memory outbox) on MassTransit's in-memory test harness, with the two APIs replaced by
-/// <see cref="StubApiHandler"/>s at the primary-handler level, so every layer above the socket
-/// is the production code. Resilience settings and delayed-redelivery intervals are shrunk (300 ms
-/// attempt timeout, 10 ms retry delay, 100 ms redeliveries) so failure tests run fast; the circuit breaker's minimum throughput is set high enough
-/// that it never opens mid-test.
+/// The worker's real registrations (AddInventoryWorker: typed client, key handler, standard
+/// resilience pipeline; both consumer definitions: dead-letter alert filter, delayed redelivery,
+/// retry, in-memory outbox) on MassTransit's in-memory test harness, with Inventory.Api replaced
+/// by a <see cref="StubApiHandler"/> at the primary-handler level, so every layer above the socket
+/// is the production code. Resilience and redelivery settings are shrunk
+/// (<see cref="WorkerTestSettings"/>) so failure tests run fast.
 /// </summary>
 public sealed class WorkerTestHost : IAsyncDisposable
 {
-    public const string ApiKey = "worker-tests-internal-key";
-    public static readonly TimeSpan AttemptTimeout = TimeSpan.FromMilliseconds(300);
-    public const int HttpMaxRetryAttempts = 3;
-
-    /// <summary>Delayed redelivery shrunk from 30 s/2 min/5 min to milliseconds, same count.</summary>
-    public static readonly TimeSpan[] DelayedRedeliveryIntervals =
-        [TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100)];
-
-    private WorkerTestHost(ServiceProvider provider, StubApiHandler inventoryApi, StubApiHandler ordersApi, CapturingLoggerProvider logs)
+    private WorkerTestHost(ServiceProvider provider, StubApiHandler inventoryApi, CapturingLoggerProvider logs)
     {
         Provider = provider;
         Harness = provider.GetRequiredService<ITestHarness>();
         InventoryApi = inventoryApi;
-        OrdersApi = ordersApi;
         Logs = logs;
     }
 
     public StubApiHandler InventoryApi { get; }
-
-    public StubApiHandler OrdersApi { get; }
 
     public CapturingLoggerProvider Logs { get; }
 
@@ -46,33 +37,19 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
     public ITestHarness Harness { get; }
 
-    /// <param name="configureConsumer">Extra middleware on the consumer's pipe, added after the
-    /// definition's (so innermost, inside the in-memory outbox).</param>
+    /// <param name="configureReserve">Extra middleware on ReserveInventoryConsumer's pipe, added
+    /// after the definition's (so innermost, inside the in-memory outbox).</param>
     public static async Task<WorkerTestHost> StartAsync(
-        Action<IConsumerConfigurator<OrderPlacedConsumer>>? configureConsumer = null)
+        Action<IConsumerConfigurator<ReserveInventoryConsumer>>? configureReserve = null)
     {
         var inventoryApi = new StubApiHandler();
-        var ordersApi = new StubApiHandler();
         var logs = new CapturingLoggerProvider();
 
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
+            .AddInMemoryCollection(WorkerTestSettings.Configuration(new Dictionary<string, string?>
             {
                 ["InventoryApi:BaseUrl"] = "http://inventory-api",
-                ["OrdersApi:BaseUrl"] = "http://orders-api",
-                ["InternalAuth:ApiKey"] = ApiKey,
-                ["DownstreamHttp:Resilience:AttemptTimeout:Timeout"] = AttemptTimeout.ToString("c"),
-                ["DownstreamHttp:Resilience:TotalRequestTimeout:Timeout"] = "00:00:10",
-                ["DownstreamHttp:Resilience:Retry:MaxRetryAttempts"] = HttpMaxRetryAttempts.ToString(),
-                ["DownstreamHttp:Resilience:Retry:BackoffType"] = "Constant",
-                ["DownstreamHttp:Resilience:Retry:UseJitter"] = "false",
-                ["DownstreamHttp:Resilience:Retry:Delay"] = "00:00:00.010",
-                ["DownstreamHttp:Resilience:CircuitBreaker:SamplingDuration"] = "00:00:01",
-                ["DownstreamHttp:Resilience:CircuitBreaker:MinimumThroughput"] = "1000",
-                ["Worker:DelayedRedeliveryIntervals:0"] = DelayedRedeliveryIntervals[0].ToString("c"),
-                ["Worker:DelayedRedeliveryIntervals:1"] = DelayedRedeliveryIntervals[1].ToString("c"),
-                ["Worker:DelayedRedeliveryIntervals:2"] = DelayedRedeliveryIntervals[2].ToString("c"),
-            })
+            }))
             .Build();
 
         var services = new ServiceCollection();
@@ -81,24 +58,33 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
         services.AddInventoryWorker(configuration);
         services.AddHttpClient<InventoryApiClient>().ConfigurePrimaryHttpMessageHandler(() => inventoryApi);
-        services.AddHttpClient<OrdersApiClient>().ConfigurePrimaryHttpMessageHandler(() => ordersApi);
 
         services.AddMassTransitTestHarness(x =>
         {
             x.SetTestTimeouts(testTimeout: TimeSpan.FromSeconds(20), testInactivityTimeout: TimeSpan.FromSeconds(1.5));
-            x.AddConsumer<OrderPlacedConsumer, OrderPlacedConsumerDefinition>(consumer => configureConsumer?.Invoke(consumer));
+            x.AddConsumer<ReserveInventoryConsumer, ReserveInventoryConsumerDefinition>(consumer => configureReserve?.Invoke(consumer));
+            x.AddConsumer<ReleaseInventoryConsumer, ReleaseInventoryConsumerDefinition>();
         });
 
-        var host = new WorkerTestHost(services.BuildServiceProvider(validateScopes: true), inventoryApi, ordersApi, logs);
+        var host = new WorkerTestHost(services.BuildServiceProvider(validateScopes: true), inventoryApi, logs);
         await host.Harness.Start();
         return host;
     }
 
-    /// <summary>Publishes and waits until the bus has gone quiet (all retries/sends done).</summary>
-    public async Task DeliverAsync(object message)
+    /// <summary>Sends to inventory-queue the way the saga does (CorrelationId = OrderId) and waits
+    /// until the bus has gone quiet (all retries, redeliveries and replies done).</summary>
+    public async Task DeliverAsync<T>(T command)
+        where T : class, IIntegrationCommand
     {
-        await Harness.Bus.Publish(message);
+        await SendAsync(command);
         await Harness.InactivityTask;
+    }
+
+    public async Task SendAsync<T>(T command)
+        where T : class, IIntegrationCommand
+    {
+        var endpoint = await Harness.Bus.GetSendEndpoint(new Uri("queue:inventory-queue"));
+        await endpoint.Send(command, send => send.CorrelationId = OrderIdOf(command));
     }
 
     public async ValueTask DisposeAsync()
@@ -106,4 +92,11 @@ public sealed class WorkerTestHost : IAsyncDisposable
         await Harness.Stop();
         await Provider.DisposeAsync();
     }
+
+    private static Guid OrderIdOf(IIntegrationCommand command) => command switch
+    {
+        ReserveInventory reserve => reserve.OrderId,
+        ReleaseInventory release => release.OrderId,
+        _ => throw new ArgumentException($"Unexpected command {command.GetType().Name}."),
+    };
 }

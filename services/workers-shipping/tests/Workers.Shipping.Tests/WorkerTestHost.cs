@@ -12,8 +12,8 @@ namespace Workers.Shipping.Tests;
 /// <summary>
 /// The worker's real registrations (AddShippingWorker: typed clients, key handler, standard
 /// resilience pipeline; ArrangeShipmentConsumerDefinition: dead-letter alert filter, delayed
-/// redelivery, retry, in-memory outbox) on MassTransit's in-memory test harness, with Shipping.Api,
-/// FakeShippingCarrier and Orders.Api replaced by <see cref="StubApiHandler"/>s at the
+/// redelivery, retry, in-memory outbox) on MassTransit's in-memory test harness, with Shipping.Api
+/// and FakeShippingCarrier replaced by <see cref="StubApiHandler"/>s at the
 /// primary-handler level, so every layer above the socket is the production code. Resilience and
 /// redelivery settings are shrunk (<see cref="WorkerTestSettings"/>) so failure tests run fast.
 /// </summary>
@@ -23,22 +23,18 @@ public sealed class WorkerTestHost : IAsyncDisposable
         ServiceProvider provider,
         StubApiHandler shippingApi,
         StubApiHandler carrier,
-        StubApiHandler ordersApi,
         CapturingLoggerProvider logs)
     {
         Provider = provider;
         Harness = provider.GetRequiredService<ITestHarness>();
         ShippingApi = shippingApi;
         Carrier = carrier;
-        OrdersApi = ordersApi;
         Logs = logs;
     }
 
     public StubApiHandler ShippingApi { get; }
 
     public StubApiHandler Carrier { get; }
-
-    public StubApiHandler OrdersApi { get; }
 
     public CapturingLoggerProvider Logs { get; }
 
@@ -50,7 +46,6 @@ public sealed class WorkerTestHost : IAsyncDisposable
     {
         var shippingApi = new StubApiHandler();
         var carrier = new StubApiHandler();
-        var ordersApi = new StubApiHandler();
         var logs = new CapturingLoggerProvider();
 
         var configuration = new ConfigurationBuilder()
@@ -58,7 +53,6 @@ public sealed class WorkerTestHost : IAsyncDisposable
             {
                 ["ShippingApi:BaseUrl"] = "http://shipping-api",
                 ["ShippingCarrier:BaseUrl"] = "http://fake-shipping-carrier",
-                ["OrdersApi:BaseUrl"] = "http://orders-api",
             }))
             .Build();
 
@@ -69,7 +63,6 @@ public sealed class WorkerTestHost : IAsyncDisposable
         services.AddShippingWorker(configuration);
         services.AddHttpClient<ShippingApiClient>().ConfigurePrimaryHttpMessageHandler(() => shippingApi);
         services.AddHttpClient<ShippingCarrierClient>().ConfigurePrimaryHttpMessageHandler(() => carrier);
-        services.AddHttpClient<OrdersApiClient>().ConfigurePrimaryHttpMessageHandler(() => ordersApi);
 
         services.AddMassTransitTestHarness(x =>
         {
@@ -77,13 +70,13 @@ public sealed class WorkerTestHost : IAsyncDisposable
             x.AddConsumer<ArrangeShipmentConsumer, ArrangeShipmentConsumerDefinition>();
         });
 
-        var host = new WorkerTestHost(services.BuildServiceProvider(validateScopes: true), shippingApi, carrier, ordersApi, logs);
+        var host = new WorkerTestHost(services.BuildServiceProvider(validateScopes: true), shippingApi, carrier, logs);
         await host.Harness.Start();
         return host;
     }
 
-    /// <summary>Sends to shipping-queue the way Workers.Payment does (CorrelationId = OrderId)
-    /// and waits until the bus has gone quiet (all retries and redeliveries done).</summary>
+    /// <summary>Sends to shipping-queue the way the saga does (CorrelationId = OrderId) and waits
+    /// until the bus has gone quiet (all retries, redeliveries and replies done).</summary>
     public async Task DeliverAsync(Integration.EventBus.Commands.ArrangeShipment command)
     {
         await SendAsync(command);

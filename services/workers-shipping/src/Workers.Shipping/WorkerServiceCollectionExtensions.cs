@@ -7,13 +7,13 @@ public static class WorkerServiceCollectionExtensions
 {
     public const string ShippingApiBaseUrlKey = "ShippingApi:BaseUrl";
     public const string ShippingCarrierBaseUrlKey = "ShippingCarrier:BaseUrl";
-    public const string OrdersApiBaseUrlKey = "OrdersApi:BaseUrl";
 
     /// <summary>
     /// Everything ArrangeShipmentConsumer needs except MassTransit itself: WorkerOptions and the
-    /// three typed HttpClients (key handler and explicit resilience settings, see
+    /// two typed HttpClients (key handler and explicit resilience settings, see
     /// <see cref="DownstreamHttpExtensions.AddDownstreamApiClient{TClient}"/>). Shared by
-    /// Program.cs and the tests.
+    /// Program.cs and the tests. No Orders.Api client since Milestone 4: the saga owns the
+    /// order's status.
     /// </summary>
     public static IServiceCollection AddShippingWorker(this IServiceCollection services, IConfiguration configuration)
     {
@@ -23,15 +23,13 @@ public static class WorkerServiceCollectionExtensions
 
         services.AddDownstreamApiClient<ShippingApiClient>(ShippingApiBaseUrlKey, configuration);
         services.AddDownstreamApiClient<ShippingCarrierClient>(ShippingCarrierBaseUrlKey, configuration);
-        services.AddDownstreamApiClient<OrdersApiClient>(OrdersApiBaseUrlKey, configuration);
 
         return services;
     }
 
-    /// <summary>Readiness checks for the three downstream APIs (their /health liveness endpoints).</summary>
+    /// <summary>Readiness checks for both downstream APIs (their /health liveness endpoints).</summary>
     public static IHealthChecksBuilder AddDownstreamApiChecks(this IHealthChecksBuilder builder, IEnumerable<string> tags) =>
         builder
             .AddDownstreamApiCheck("shipping-api", ShippingApiBaseUrlKey, tags)
-            .AddDownstreamApiCheck("fake-shipping-carrier", ShippingCarrierBaseUrlKey, tags)
-            .AddDownstreamApiCheck("orders-api", OrdersApiBaseUrlKey, tags);
+            .AddDownstreamApiCheck("fake-shipping-carrier", ShippingCarrierBaseUrlKey, tags);
 }

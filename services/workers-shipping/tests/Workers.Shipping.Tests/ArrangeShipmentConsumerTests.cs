@@ -4,6 +4,7 @@ using System.Text.Json;
 using BuildingBlocks.Messaging.Workers;
 using FakeShippingCarrier.Contracts;
 using Integration.EventBus.Commands;
+using Integration.EventBus.Replies;
 using MassTransit;
 using MeshLoom.Testing.Workers;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,16 +18,16 @@ namespace Workers.Shipping.Tests;
 /// <summary>
 /// ArrangeShipmentConsumer through its real middleware and HttpClient pipelines (see
 /// <see cref="WorkerTestHost"/>). No containers: Shipping.Api's idempotency and carrier-details
-/// endpoint, FakeShippingCarrier's idempotency and Orders.Api's transition table have their own
-/// tests. These pin down the worker's side of the contract: what it calls, with which keys, in
-/// which order, and how it behaves when a call fails.
+/// endpoint and FakeShippingCarrier's idempotency have their own tests. These pin down the
+/// worker's side of the contract since Milestone 4: what it calls, with which keys, in which
+/// order, the reply it sends the saga, and how it behaves when a call fails.
 /// </summary>
 public class ArrangeShipmentConsumerTests
 {
     private static readonly DateOnly Eta = new(2026, 10, 5);
 
     [Fact]
-    public async Task HappyPath_CreatesShipment_BooksCarrierKeyedByShipmentId_RecordsTracking_AndMarksShipped()
+    public async Task HappyPath_CreatesShipment_BooksCarrierKeyedByShipmentId_RecordsTracking_AndRepliesShipmentArranged()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
@@ -67,14 +68,36 @@ public class ArrangeShipmentConsumerTests
             Assert.Equal("2026-10-05", body.RootElement.GetProperty("estimatedDeliveryDate").GetString());
         }
 
-        var statusUpdate = Assert.Single(host.OrdersApi.Requests);
-        Assert.Equal($"/v1/internal/orders/{command.OrderId}/status", statusUpdate.Path);
-        Assert.Equal(WorkerTestSettings.ApiKey, statusUpdate.ApiKey);
-        Assert.Equal("Shipped", StatusIn(statusUpdate));
+        var reply = Assert.Single(host.Harness.Sent.Select<ShipmentArranged>().ToList());
+        Assert.Equal("/fulfillment-replies", reply.Context.DestinationAddress!.AbsolutePath);
+        Assert.Equal(command.OrderId, reply.Context.CorrelationId);
+        Assert.Equal(new ShipmentArranged(command.OrderId, command.CommandId, shipmentId, "FSC100000000001", Eta), reply.Context.Message);
 
-        // The last step of the Milestone 3 chain sends nothing: the only message sent is the
-        // test's own delivery of ArrangeShipment.
-        Assert.Single(host.Harness.Sent.Select<object>().ToList());
+        // No status update (the saga owns the order's status since Milestone 4) and no other
+        // message besides the test's own ArrangeShipment.
+        Assert.Single(host.Harness.Sent.Select<object>(m => m.MessageType != typeof(ArrangeShipment)).ToList());
+        Assert.Empty(DeadLettered(host));
+    }
+
+    [Fact]
+    public async Task CarrierRejection_RepliesShipmentFailed_AsABusinessOutcome_NotAFault()
+    {
+        await using var host = await WorkerTestHost.StartAsync();
+        var command = NewCommand();
+        var shipmentId = Guid.NewGuid();
+        RespondWithShipment(host, command, shipmentId);
+        host.Carrier.Respond = (_, _, _) => Task.FromResult(StubApiHandler.Json(
+            HttpStatusCode.UnprocessableEntity,
+            new { title = "Shipment rejected by the carrier.", detail = "The carrier cannot deliver to this address.", status = 422 }));
+
+        await host.DeliverAsync(command);
+
+        var reply = Assert.Single(host.Harness.Sent.Select<ShipmentFailed>().ToList());
+        Assert.Equal(new ShipmentFailed(command.OrderId, command.CommandId, "The carrier cannot deliver to this address."), reply.Context.Message);
+        Assert.Single(host.Carrier.Requests); // not retried
+        Assert.DoesNotContain(host.ShippingApi.Requests, r => r.Method == HttpMethod.Put);
+        Assert.Empty(host.Harness.Sent.Select<ShipmentArranged>().ToList());
+        Assert.Empty(Faults(host));
         Assert.Empty(DeadLettered(host));
     }
 
@@ -96,7 +119,9 @@ public class ArrangeShipmentConsumerTests
 
         Assert.Equal(2, host.Carrier.Requests.Count);
         Assert.All(host.Carrier.Requests, r => Assert.Equal(shipmentId.ToString(), r.IdempotencyKey));
-        Assert.Equal(2, host.OrdersApi.Requests.Count);
+        var replies = host.Harness.Sent.Select<ShipmentArranged>().Select(m => m.Context.Message).ToList();
+        Assert.Equal(2, replies.Count);
+        Assert.Single(replies.Distinct());
         Assert.Empty(Faults(host));
         Assert.Empty(DeadLettered(host));
     }
@@ -113,27 +138,8 @@ public class ArrangeShipmentConsumerTests
 
         Assert.Empty(host.Carrier.Requests);
         Assert.DoesNotContain(host.ShippingApi.Requests, r => r.Method == HttpMethod.Put);
-        Assert.Equal("Shipped", StatusIn(Assert.Single(host.OrdersApi.Requests)));
-        Assert.Contains(host.Logs.Entries, e => e.Message.Contains("FSC100000000003"));
-    }
-
-    [Fact]
-    public async Task StaleRedelivery_StatusUpdate422_IsAcknowledgedWithoutRetry()
-    {
-        await using var host = await WorkerTestHost.StartAsync();
-        var command = NewCommand();
-        var shipmentId = Guid.NewGuid();
-        RespondWithShipment(host, command, shipmentId);
-        host.Carrier.Respond = (_, _, _) => Task.FromResult(Booking(shipmentId, "FSC100000000004"));
-        host.OrdersApi.Respond = (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.UnprocessableEntity));
-
-        await host.DeliverAsync(command);
-
-        Assert.Single(host.OrdersApi.Requests);
-        Assert.Single(host.Carrier.Requests);
-        Assert.Empty(Faults(host));
-        Assert.Empty(DeadLettered(host));
-        Assert.Contains(host.Logs.Entries, e => e.EventId == MessagingLogEvents.StepAlreadyDone);
+        var reply = Assert.Single(host.Harness.Sent.Select<ShipmentArranged>().ToList());
+        Assert.Equal("FSC100000000003", reply.Context.Message.TrackingNumber);
     }
 
     [Fact]
@@ -155,7 +161,7 @@ public class ArrangeShipmentConsumerTests
             Assert.Equal(WorkerTestSettings.ApiKey, r.ApiKey);
             Assert.Equal(shipmentId.ToString(), r.IdempotencyKey);
         });
-        Assert.Equal("Shipped", StatusIn(Assert.Single(host.OrdersApi.Requests)));
+        Assert.Single(host.Harness.Sent.Select<ShipmentArranged>().ToList());
         Assert.Empty(Faults(host));
     }
 
@@ -195,7 +201,7 @@ public class ArrangeShipmentConsumerTests
         var messageAttempts = 1 + WorkerConsumerPipeline.RetryLimit;
         Assert.Equal(deliveries * messageAttempts * (1 + WorkerTestSettings.HttpMaxRetryAttempts), host.ShippingApi.Requests.Count);
         Assert.Empty(host.Carrier.Requests);
-        Assert.Empty(host.OrdersApi.Requests);
+        Assert.Empty(host.Harness.Sent.Select<IFulfillmentReply>().ToList());
         Assert.Empty(host.Harness.Published.Select<Fault<ArrangeShipment>>().ToList());
 
         var alert = Assert.Single(DeadLettered(host));
@@ -221,7 +227,7 @@ public class ArrangeShipmentConsumerTests
 
         Assert.Equal(callsInFirstDelivery + 1, host.Carrier.Requests.Count);
         Assert.All(host.Carrier.Requests, r => Assert.Equal(shipmentId.ToString(), r.IdempotencyKey));
-        Assert.Equal("Shipped", StatusIn(Assert.Single(host.OrdersApi.Requests)));
+        Assert.Single(host.Harness.Sent.Select<ShipmentArranged>().ToList());
         Assert.Empty(DeadLettered(host));
     }
 
@@ -238,7 +244,7 @@ public class ArrangeShipmentConsumerTests
 
         Assert.Single(host.Carrier.Requests);
         Assert.Single(host.ShippingApi.Requests, r => r.Method == HttpMethod.Put);
-        Assert.Empty(host.OrdersApi.Requests);
+        Assert.Empty(host.Harness.Sent.Select<IFulfillmentReply>().ToList());
         Assert.Single(Faults(host));
         Assert.Contains(nameof(NonTransientDownstreamException), Assert.Single(DeadLettered(host)).Message);
     }
@@ -262,7 +268,7 @@ public class ArrangeShipmentConsumerTests
     private static ArrangeShipment NewCommand()
     {
         var orderId = Guid.NewGuid();
-        return new ArrangeShipment(Guid.NewGuid(), orderId, "Ada Lovelace", "1 Analytical Engine Way");
+        return new ArrangeShipment(CommandIds.For<ArrangeShipment>(orderId), orderId, "Ada Lovelace", "1 Analytical Engine Way");
     }
 
     /// <summary>Shipping.Api stub: POST /v1/shipments returns the shipment (idempotent by
@@ -292,9 +298,6 @@ public class ArrangeShipmentConsumerTests
 
     private static HttpResponseMessage Booking(Guid shipmentId, string trackingNumber) =>
         StubApiHandler.Json(HttpStatusCode.OK, new CarrierShipmentResult(Guid.NewGuid(), shipmentId, trackingNumber, Eta));
-
-    private static string? StatusIn(RecordedRequest request) =>
-        JsonDocument.Parse(request.Body).RootElement.GetProperty("status").GetString();
 
     /// <summary>Deliveries whose consume ended in an exception. The harness records one entry per
     /// MessageId, so for a transient failure that went through delayed redelivery, assert on
