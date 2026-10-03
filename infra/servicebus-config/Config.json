@@ -29,6 +29,14 @@
             }
           },
           {
+            "Name": "fulfillment-replies",
+            "Properties": {
+              "MaxDeliveryCount": 5,
+              "DefaultMessageTimeToLive": "PT55M",
+              "LockDuration": "PT1M"
+            }
+          },
+          {
             "Name": "order-placed-trigger",
             "Properties": {
               "MaxDeliveryCount": 5,

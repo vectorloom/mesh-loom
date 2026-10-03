@@ -11,6 +11,11 @@ x-images:
   # Compose-only (no test uses it). Pinned in Milestone 3e after `latest` moved its listening port
   # from 80 to 8080 and silently broke the analytics push.
   analytics-sink: &analytics-sink-image mendhak/http-https-echo:42
+  # Compose-only (no test uses it): the Durable Functions storage backend (blobs, queues, tables)
+  # for order-fulfillment-orchestrator. 3.37.0 is what `latest` pointed to when pinned in
+  # Milestone 4 (digest sha256:830430c1...1fd5). See docs/architecture.md section 2c, which also
+  # covers the newer Durable Task Scheduler emulator as the alternative backend.
+  azurite: &azurite-image mcr.microsoft.com/azure-storage/azurite:3.37.0
 
 services:
   sqlserver:
@@ -103,6 +108,20 @@ services:
     container_name: mesh-loom-analytics-sink
     ports:
       - "6501:8080"
+
+  azurite:
+    image: *azurite-image
+    container_name: mesh-loom-azurite
+    # --loose and --skipApiVersionCheck: the Durable Task extension's storage SDKs can be newer than
+    # the API versions this Azurite release knows; both are local-emulator settings only.
+    command: ["azurite", "--blobHost", "0.0.0.0", "--queueHost", "0.0.0.0", "--tableHost", "0.0.0.0", "--location", "/data", "--loose", "--skipApiVersionCheck"]
+    ports:
+      - "10000:10000"
+      - "10001:10001"
+      - "10002:10002"
+    # Named, so orchestration history survives recreating the container (and `down -v` resets it).
+    volumes:
+      - azurite-data:/data
 
   seq:
     image: datalust/seq:latest
@@ -421,6 +440,47 @@ services:
       retries: 5
       start_period: 20s
 
+  # --- Integration layer: workflow orchestration (Milestone 4) ---
+  # The Order Fulfillment saga: Azure Functions (isolated worker, .NET 10) with Durable Functions
+  # on Azurite. Part 1 runs only the probe functions (docs/architecture.md section 2c).
+  order-fulfillment-orchestrator:
+    build:
+      context: ..
+      dockerfile: services/order-fulfillment-orchestrator/Dockerfile
+    container_name: mesh-loom-order-fulfillment-orchestrator
+    depends_on:
+      # No healthcheck possible on the emulator image (see servicebus-emulator above).
+      servicebus-emulator:
+        condition: service_started
+      azurite:
+        condition: service_started
+      seq:
+        condition: service_started
+    environment:
+      AZURE_FUNCTIONS_ENVIRONMENT: Development
+      # The Durable client binding builds its management URLs from this, and refuses to start an
+      # orchestration without it outside Azure. The address the status URLs should point at.
+      WEBSITE_HOSTNAME: "localhost:5111"
+      # Function and host keys in files inside the container (docker exec ... cat
+      # /azure-functions-host/Secrets/host.json) rather than in Azurite blobs.
+      AzureWebJobsSecretStorageType: files
+      Seq__ServerUrl: http://seq:5341
+      # Azurite's well-known development account (devstoreaccount1). Its key is the public,
+      # documented emulator key, not a secret.
+      AzureWebJobsStorage: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;TableEndpoint=http://azurite:10002/devstoreaccount1;"
+      # Used by every Service Bus trigger (Connection = "ServiceBusConnection") and by the command
+      # sender. UseDevelopmentEmulator=true is what makes the SDK talk plain AMQP to the emulator.
+      ServiceBusConnection: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+    ports:
+      - "5111:80"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
 volumes:
   sqlserver-data:
   seq-data:
+  azurite-data:

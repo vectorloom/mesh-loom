@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -8,10 +8,35 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Azure.Messaging.ServiceBus" />
     <PackageReference Include="coverlet.collector" />
+    <!-- A real MassTransit 8 bus, so the envelope tests prove compatibility with the library the
+         workers run, not with a hand-written idea of its format. -->
+    <PackageReference Include="MassTransit.Azure.ServiceBus.Core" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Testcontainers" />
+    <PackageReference Include="Testcontainers.MsSql" />
+    <PackageReference Include="Testcontainers.ServiceBus" />
+    <!-- Overrides Testcontainers' own SSH.NET pin (see Directory.Packages.props). -->
+    <PackageReference Include="SSH.NET" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\OrderFulfillment.Orchestrator\OrderFulfillment.Orchestrator.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The real emulator topology, as the other services' fixtures use it. -->
+    <Content Include="..\..\..\..\infra\servicebus-config\Config.json" Link="servicebus-config\Config.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Pinned container image tags, shared with the other services' fixtures. -->
+    <Compile Include="..\..\..\shared-building-blocks\tests\TestImages.cs" Link="TestImages.cs" />
   </ItemGroup>
 
   <ItemGroup>

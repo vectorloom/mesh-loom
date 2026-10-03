@@ -87,7 +87,7 @@ Everything below was confirmed by direct testing against the emulator container,
 
 **The management API works (Milestone 3b finding, replacing the Milestone 2/3a claim).** Milestone 2 recorded that the HTTP port (`5300`, `EMULATOR_HTTP_PORT`) served only `/health`, answered every management path with a generic Atom feed, and had no working AMQP peek. On emulator 2.0.1 none of that holds, in either environment:
 
-- `ServiceBusEmulatorManagementApiTests` (Testcontainers) and a one-off manual run of the same probe against the docker-compose emulator both succeed. `CreateQueueAsync` on a random queue, then `GetQueueAsync` returns that name, a message sent to it is received within 10 seconds, and `DeleteQueueAsync` removes it (`QueueExistsAsync` → false; `GetQueueAsync` on an unknown queue correctly throws `MessagingEntityNotFound`). `GetQueuesAsync` lists exactly the four `Config.json` queues.
+- `ServiceBusEmulatorManagementApiTests` (Testcontainers) and a one-off manual run of the same probe against the docker-compose emulator both succeed. `CreateQueueAsync` on a random queue, then `GetQueueAsync` returns that name, a message sent to it is received within 10 seconds, and `DeleteQueueAsync` removes it (`QueueExistsAsync` → false; `GetQueueAsync` on an unknown queue correctly throws `MessagingEntityNotFound`). `GetQueuesAsync` lists exactly the four `Config.json` queues (five since Milestone 4 added `fulfillment-replies`, section 2c).
 - `PeekMessageAsync` works too (verified manually against compose).
 - The old diagnostic that "proved" otherwise only checked that `CreateQueueAsync` didn't throw. It has been replaced by that decisive round-trip test, which also acts as the guard: an emulator upgrade that changes the behavior fails it.
 
@@ -159,6 +159,45 @@ Other observations:
 - A crashed worker's unacknowledged events are **stranded until the emulator restarts**, which also loses them: there's no lock expiry. On shutdown the worker therefore releases everything it received but didn't handle.
 - **Persistence: none.** Everything is in memory ("If you restart the emulator, all pending messages will be lost", per its README). A restart drops events waiting in `notifications`, events in flight, and pushes still being retried. That's acceptable for local development and is the main gap compared with Azure, where an undelivered event is kept for the topic's configured event retention (days, not process lifetime).
 - A receive cancelled while an event arrives could leave that event in flight, and so stranded the same way. The window is small, and only shutdown or a client timeout cancels a receive.
+
+---
+
+## 2c. Durable Functions and Service Bus triggers against the local stack: what actually works (Milestone 4)
+
+Probed before any saga logic was written, the same way as 2a and 2b: by hand against the compose stack (temporary probe functions in the orchestrator, removed in part 3), then pinned by guard tests in `OrderFulfillment.Tests`.
+
+**.NET 10 is supported; nothing was downgraded.** `services/order-fulfillment-orchestrator` stays on `net10.0`. The Functions host image `mcr.microsoft.com/azure-functions/dotnet-isolated:4.1055.150-0-dotnet-isolated10.0` (what `4-dotnet-isolated10.0` pointed to when pinned, digest `sha256:0bef6176…0b56`) runs the isolated worker on .NET 10.0.12 (the host logs `runtime=dotnet-isolated;actualVersion=10.0.12`). Packages: `Microsoft.Azure.Functions.Worker` 2.52.0, `Microsoft.Azure.Functions.Worker.Sdk` 2.0.7, `Microsoft.Azure.Functions.Worker.Extensions.DurableTask` 1.19.2 (it loads the host-side Durable extension 3.15.2) and `Microsoft.Azure.Functions.Worker.Extensions.ServiceBus` 5.24.0. A probe orchestration calling one activity completed (`"activity ran on net10 (10.0.12)"`), and its history was read back through the status endpoint.
+
+**Durable storage: Azurite, as planned.** `mcr.microsoft.com/azure-storage/azurite:3.37.0` (pinned like every image: an `x-images` anchor in compose, digest `sha256:830430c1…1fd5`; compose-only, since no test runs it) holds the task hub's queues, tables and blobs, with a named `azurite-data` volume so orchestration history survives recreating the container. It runs with `--loose --skipApiVersionCheck`, because the storage SDKs inside the Durable extension can be newer than the API versions an Azurite release knows. The task hub is named `OrderFulfillment` in `host.json` (the default is `TestHubName`).
+
+*The newer alternative:* the **Durable Task Scheduler** is Microsoft's managed Durable backend, and it has a local emulator image (`mcr.microsoft.com/dts/dts-emulator`) with its own dashboard for browsing orchestrations. Using it means a different storage provider (the `…DurableTask.AzureManaged` extension and a scheduler connection string instead of `AzureWebJobsStorage`), and in Azure it is a separate resource rather than the storage account a Function App already has. It wasn't evaluated here. The orchestrator code doesn't depend on the backend, so switching later is a configuration change.
+
+**Hosting findings (each pinned by `HostingConfigurationTests`):**
+
+| Finding | Consequence |
+|---|---|
+| Outside Azure, starting an orchestration through the `[DurableClient]` binding throws `Webhooks are not configured … WEBSITE_HOSTNAME is not set`. | Compose sets `WEBSITE_HOSTNAME: localhost:5111`, the address the status URLs should point at. |
+| The built-in Durable HTTP API (`/runtime/webhooks/durabletask/instances/{id}?showHistory=true`) answers `401` without the `durabletask_extension` system key, even with `AZURE_FUNCTIONS_ENVIRONMENT=Development`. | `AzureWebJobsSecretStorageType: files`: the host generates its keys into `/azure-functions-host/Secrets/host.json` inside the container instead of Azurite blobs, so they can be read with `docker exec` (below). No key is committed or configured. |
+| The host image listens on port 80 and ships curl. | Compose maps `5111:80`; the healthcheck curls `/health/ready`. `host.json` sets an empty HTTP route prefix, so the health functions are `/health` and `/health/ready` like every other service. |
+
+Reading an instance's status and history locally (bash):
+
+```bash
+key=$(docker exec mesh-loom-order-fulfillment-orchestrator sh -c \
+  "grep -A2 durabletask_extension /azure-functions-host/Secrets/host.json | grep value | cut -d'\"' -f4")
+curl -s "http://localhost:5111/runtime/webhooks/durabletask/instances/<instanceId>?showHistory=true&showHistoryOutput=true&code=$key"
+```
+
+**Service Bus triggers work against the pinned emulator.** A function with `[ServiceBusTrigger("fulfillment-replies", Connection = "ServiceBusConnection")]`, where `ServiceBusConnection` is the emulator connection string with `UseDevelopmentEmulator=true`, received a message that a real MassTransit 8 bus had sent to that queue, bound as `ServiceBusReceivedMessage` (content type `application/vnd.masstransit+json`, delivery 1). No workaround was needed. The host logs that `AutoCompleteMessages` is forced to `true` for isolated functions: a function that returns completes the message, and one that throws abandons it, so Service Bus redelivers it until the queue's `MaxDeliveryCount` (5) dead-letters it natively.
+
+**MassTransit's envelope: a small helper, not MassTransit's Functions integration.** Orders.Api and the workers speak MassTransit's JSON envelope, so the orchestrator must read and write it. MassTransit's Azure Functions integration (`MassTransit.WebJobs.ServiceBus`) targets the in-process WebJobs model, not the isolated worker, and its current releases are the commercial v9. So `OrderFulfillment.Orchestrator.Messaging.MassTransitEnvelope` reads and writes the envelope itself: `messageType` (`urn:message:<Namespace>:<Type>`), `messageId`, `correlationId`, `conversationId`, source and destination addresses, `sentTime`, empty `headers`, and the message as camelCase JSON, with content type `application/vnd.masstransit+json`. `ServiceBusCommandSender` sends a command that way to one named queue (send only, never publish, per 2a), with the envelope's and the native `MessageId` set to the command's `CommandId`.
+
+- **MassTransit 8 does not set the native Service Bus `CorrelationId`**, only the envelope's `correlationId`. Anything matching replies to orders reads the envelope (or the reply's own `OrderId`), never `ServiceBusReceivedMessage.CorrelationId`. The helper sets both on what it sends.
+- **Verified live:** a `ChargePayment` sent from inside a function by the helper to `payment-queue` was consumed by the running Workers.Payment (for an order the Milestone 3 chain was shipping at the time; the gateway replayed the original charge, since its idempotency key is the OrderId).
+- **Guards** (`MassTransitEnvelopeCompatibilityTests`, Testcontainers, the pinned emulator with the repo's `Config.json`): a message sent by a real MassTransit bus to `fulfillment-replies` is received and parsed by the helper, and a command sent by `ServiceBusCommandSender` to `payment-queue` is consumed by a real MassTransit receive endpoint with the same body, `CorrelationId` and `MessageId`. `MassTransitEnvelopeTests` cover the format and the rejection of anything that isn't an envelope.
+- What the guards can't run in `build-all.sh` is the Functions host itself (it needs the host image). The saga's end-to-end tests (part 4, `MESHLOOM_E2E=1`) exercise the triggers against compose on every opt-in run.
+
+**`fulfillment-replies`** is declared in `Config.json` with the same settings as the other queues (`MaxDeliveryCount` 5, TTL 55 min, lock 1 min). The emulator reads `Config.json` only at start, so an existing compose emulator needs `docker compose -f infra/docker-compose.yml restart servicebus-emulator` to get it.
 
 ---
 
