@@ -435,7 +435,10 @@ services:
 
   # --- Integration layer: workflow orchestration (Milestone 4) ---
   # The Order Fulfillment saga: Azure Functions (isolated worker, .NET 10) with Durable Functions
-  # on Azurite. Part 1 runs only the probe functions (docs/architecture.md section 2c).
+  # on Azurite. Starts a saga per OrderPlaced on order-placed-trigger, sends commands to the worker
+  # queues, waits for their replies on fulfillment-replies, and owns the order's status through
+  # Orders.Api's internal endpoint (docs/architecture.md sections 2c and 13). Port 5111 also serves
+  # the Durable status API (/runtime/webhooks/durabletask/instances/{orderId}, system key needed).
   order-fulfillment-orchestrator:
     build:
       context: ..
@@ -447,6 +450,8 @@ services:
         condition: service_started
       azurite:
         condition: service_started
+      orders-api:
+        condition: service_healthy
       seq:
         condition: service_started
     environment:
@@ -464,6 +469,12 @@ services:
       # Used by every Service Bus trigger (Connection = "ServiceBusConnection") and by the command
       # sender. UseDevelopmentEmulator=true is what makes the SDK talk plain AMQP to the emulator.
       ServiceBusConnection: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      OrdersApi__BaseUrl: http://orders-api:8080
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
+      # How long each step and each compensation waits for its reply (default 10 minutes, longer
+      # than a worker's whole retry window). Shorten in infra/.env to demo a timeout.
+      Fulfillment__StepTimeout: ${FULFILLMENT_STEP_TIMEOUT:-00:10:00}
+      Fulfillment__CompensationTimeout: ${FULFILLMENT_COMPENSATION_TIMEOUT:-00:10:00}
     ports:
       - "5111:80"
     healthcheck:

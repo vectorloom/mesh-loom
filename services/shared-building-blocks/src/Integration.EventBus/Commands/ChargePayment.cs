@@ -10,8 +10,8 @@ namespace Integration.EventBus.Commands;
 /// <see cref="Replies.PaymentDeclined"/> on fulfillment-replies. The sender sets CorrelationId =
 /// <see cref="OrderId"/> and <see cref="CommandId"/> = <see cref="CommandIds.For{TCommand}"/>.
 /// <para>
-/// Deliberately "fat": it carries the order data the rest of the chain needs rather than just
-/// the OrderId, because the payment worker can't fetch the token back -- Orders.Api's
+/// Deliberately "fat": it carries the order data the charge needs rather than just the OrderId,
+/// because the payment worker can't fetch the token back -- Orders.Api's
 /// OrderResponse never exposes it. Additive-only versioning, like events.
 /// </para>
 /// </summary>

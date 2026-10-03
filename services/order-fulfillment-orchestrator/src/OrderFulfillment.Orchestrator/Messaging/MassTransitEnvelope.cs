@@ -41,6 +41,9 @@ public static class MassTransitEnvelope
     public static ServiceBusMessage Create<T>(T message, string queueName, Guid correlationId, Guid messageId, DateTimeOffset sentTime)
         where T : notnull
     {
+        // The runtime type, not T: a message passed as an interface must still be written (and
+        // routed by MassTransit) as its concrete type, with all of its properties.
+        var type = message.GetType();
         var envelope = new JsonObject
         {
             ["messageId"] = messageId.ToString(),
@@ -48,8 +51,8 @@ public static class MassTransitEnvelope
             ["conversationId"] = correlationId.ToString(),
             ["sourceAddress"] = "sb://servicebus-emulator/order-fulfillment-orchestrator",
             ["destinationAddress"] = $"sb://servicebus-emulator/{queueName}",
-            ["messageType"] = new JsonArray(MessageTypeOf<T>()),
-            ["message"] = JsonSerializer.SerializeToNode(message, SerializerOptions),
+            ["messageType"] = new JsonArray(MessageTypeOf(type)),
+            ["message"] = JsonSerializer.SerializeToNode(message, type, SerializerOptions),
             ["sentTime"] = sentTime.UtcDateTime.ToString("O"),
             ["headers"] = new JsonObject(),
         };
@@ -107,16 +110,19 @@ public sealed record ReceivedEnvelope(
 
     /// <summary>The inner message as <typeparamref name="T"/>. Throws
     /// <see cref="InvalidEnvelopeException"/> when it doesn't deserialize.</summary>
-    public T MessageAs<T>()
+    public T MessageAs<T>() => (T)MessageAs(typeof(T));
+
+    /// <inheritdoc cref="MessageAs{T}"/>
+    public object MessageAs(Type type)
     {
         try
         {
-            return Message.Deserialize<T>(MassTransitEnvelope.SerializerOptions)
-                ?? throw new InvalidEnvelopeException($"The {typeof(T).Name} message is null.");
+            return Message.Deserialize(type, MassTransitEnvelope.SerializerOptions)
+                ?? throw new InvalidEnvelopeException($"The {type.Name} message is null.");
         }
         catch (JsonException ex)
         {
-            throw new InvalidEnvelopeException($"The message does not deserialize as {typeof(T).Name}.", ex);
+            throw new InvalidEnvelopeException($"The message does not deserialize as {type.Name}.", ex);
         }
     }
 }

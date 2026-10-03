@@ -2,7 +2,7 @@ namespace Integration.EventBus.Events;
 
 /// <summary>
 /// Published once an order is durably persisted as Pending. Two independent legs subscribe to
-/// this: Service Bus (the order-placed-trigger queue that starts the fulfillment chain) and
+/// this: Service Bus (the order-placed-trigger queue that starts the fulfillment saga) and
 /// Event Grid (notifications/analytics fan-out) — see docs/architecture.md section 2.
 /// Per docs/coding-standards.md ("Event schema versioning"), only add new optional fields here;
 /// a breaking change ships as OrderPlacedV2 instead of mutating this record in place.

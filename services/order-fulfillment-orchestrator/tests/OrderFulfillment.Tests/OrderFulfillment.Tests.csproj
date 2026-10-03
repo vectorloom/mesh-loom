@@ -37,6 +37,8 @@
   <ItemGroup>
     <!-- Pinned container image tags, shared with the other services' fixtures. -->
     <Compile Include="..\..\..\shared-building-blocks\tests\TestImages.cs" Link="TestImages.cs" />
+    <!-- The capturing logger the worker tests share. -->
+    <Compile Include="..\..\..\shared-building-blocks\tests\WorkerTestSupport.cs" Link="WorkerTestSupport.cs" />
   </ItemGroup>
 
   <ItemGroup>

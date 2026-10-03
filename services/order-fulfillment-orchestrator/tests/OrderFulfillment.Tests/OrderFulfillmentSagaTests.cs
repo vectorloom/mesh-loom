@@ -1,0 +1,322 @@
+using Microsoft.DurableTask;
+using MeshLoom.Testing.Workers;
+using Microsoft.Extensions.Logging;
+using OrderFulfillment.Orchestrator;
+using OrderFulfillment.Orchestrator.Saga;
+
+namespace OrderFulfillment.Tests;
+
+/// <summary>
+/// The orchestrator as plain code against <see cref="FakeOrchestrationContext"/>: which commands
+/// it sends, in which order, which statuses it sets, what it compensates, and what it does when a
+/// reply never comes. Each reply is scripted per event name; an unscripted one times out.
+/// </summary>
+public sealed class OrderFulfillmentSagaTests
+{
+    private static readonly SagaTimeouts Timeouts = new(TimeSpan.FromMinutes(7), TimeSpan.FromMinutes(3));
+
+    [Fact]
+    public async Task HappyPath_ReservesChargesShipsAndCompletes_InThatOrder()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        ReplyShipmentArranged(context, "FSC555000111222");
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal(
+            [
+                "activity:SendReserveInventory", "wait:InventoryResult", "status:InventoryReserved",
+                "activity:SendChargePayment", "wait:PaymentResult", "status:PaymentCharged",
+                "activity:SendArrangeShipment", "wait:ShipmentResult", "status:Shipped",
+                "status:Completed",
+            ],
+            context.Journal);
+        Assert.Equal(new FulfillmentOutcome("Completed", null, "FSC555000111222"), outcome);
+        Assert.Contains(context.ActivityCalls, call => call.Input is OrderStatusChange { Status: "Shipped", Reason: "Tracking number FSC555000111222." });
+        Assert.DoesNotContain(context.Journal, entry => entry.Contains("Refund") || entry.Contains("Release"));
+    }
+
+    [Fact]
+    public async Task EveryStep_WaitsWithTheTimeoutsFromTheInput()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        context.Reply(SagaEvents.ShipmentResult, new ShipmentResult(Guid.NewGuid(), false, null, null, null, "Rejected."));
+        ReplyCompensations(context);
+
+        await OrderFulfillmentSaga.Run(context);
+
+        // Three steps with the step timeout, then refund and release with the compensation one.
+        Assert.Equal([Timeouts.Step, Timeouts.Step, Timeouts.Step, Timeouts.Compensation, Timeouts.Compensation], context.Timers);
+    }
+
+    [Fact]
+    public async Task InsufficientStock_FailsTheOrder_WithoutCompensation()
+    {
+        var context = Context();
+        context.Reply(SagaEvents.InventoryResult, new InventoryResult(Guid.NewGuid(), false, null, "Insufficient stock for one or more lines."));
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal(["activity:SendReserveInventory", "wait:InventoryResult", "status:Failed"], context.Journal);
+        Assert.Equal(new FulfillmentOutcome("Failed", "Insufficient stock for one or more lines."), outcome);
+    }
+
+    [Fact]
+    public async Task Decline_ReleasesTheReservation_AndEndsCompensated()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        context.Reply(SagaEvents.PaymentResult, new PaymentResult(Guid.NewGuid(), false, null, "Amount 5084.00 USD exceeds the gateway's 5000.00 USD limit."));
+        ReplyCompensations(context);
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal(
+            [
+                "activity:SendReserveInventory", "wait:InventoryResult", "status:InventoryReserved",
+                "activity:SendChargePayment", "wait:PaymentResult",
+                "activity:SendReleaseInventory", "wait:ReleaseResult", "status:Compensated",
+            ],
+            context.Journal);
+        Assert.Equal("Compensated", outcome.Status);
+        Assert.Equal("Amount 5084.00 USD exceeds the gateway's 5000.00 USD limit.", outcome.Reason);
+        Assert.Contains(context.ActivityCalls, call => call.Name == FulfillmentActivities.SendReleaseInventory && (Guid)call.Input! == OrderId(context));
+    }
+
+    [Fact]
+    public async Task ShipmentFailure_RefundsAndReleases_AndEndsCompensated()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        context.Reply(SagaEvents.ShipmentResult, new ShipmentResult(Guid.NewGuid(), false, null, null, null, "The carrier cannot deliver to this address."));
+        ReplyCompensations(context);
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal(
+            [
+                "activity:SendReserveInventory", "wait:InventoryResult", "status:InventoryReserved",
+                "activity:SendChargePayment", "wait:PaymentResult", "status:PaymentCharged",
+                "activity:SendArrangeShipment", "wait:ShipmentResult",
+                "activity:SendRefundPayment", "activity:SendReleaseInventory", "wait:RefundResult", "wait:ReleaseResult",
+                "status:Compensated",
+            ],
+            context.Journal);
+        Assert.Equal(new FulfillmentOutcome("Compensated", "The carrier cannot deliver to this address."), outcome);
+        Assert.DoesNotContain("Shipped", context.StatusUpdates);
+    }
+
+    [Fact]
+    public async Task InventoryTimeout_ReleasesWhateverWasReserved_AndFailsTheOrder()
+    {
+        // Pending can't go to Compensated, so a compensated first step ends Failed.
+        var context = Context();
+        ReplyCompensations(context);
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal(
+            ["activity:SendReserveInventory", "wait:InventoryResult", "activity:SendReleaseInventory", "wait:ReleaseResult", "status:Failed"],
+            context.Journal);
+        Assert.Equal(new FulfillmentOutcome("Failed", "Timed out waiting for the inventory reservation."), outcome);
+        Assert.Contains(context.Logs, e => e.EventId == SagaLogEvents.StepTimedOut);
+    }
+
+    [Fact]
+    public async Task PaymentTimeout_RefundsAndReleases_BecauseTheChargeMayLandLate()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyCompensations(context);
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal(
+            [
+                "activity:SendReserveInventory", "wait:InventoryResult", "status:InventoryReserved",
+                "activity:SendChargePayment", "wait:PaymentResult",
+                "activity:SendRefundPayment", "activity:SendReleaseInventory", "wait:RefundResult", "wait:ReleaseResult",
+                "status:Compensated",
+            ],
+            context.Journal);
+        Assert.Equal(new FulfillmentOutcome("Compensated", "Timed out waiting for the payment."), outcome);
+    }
+
+    [Fact]
+    public async Task ShipmentTimeout_RefundsAndReleases()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        ReplyCompensations(context);
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal(new FulfillmentOutcome("Compensated", "Timed out waiting for the shipment."), outcome);
+        Assert.Equal(
+            ["InventoryReserved", "PaymentCharged", "Compensated"],
+            context.StatusUpdates);
+        Assert.Contains("activity:SendRefundPayment", context.Journal);
+        Assert.Contains("activity:SendReleaseInventory", context.Journal);
+    }
+
+    [Fact]
+    public async Task CompensationWithoutReply_EndsFailed_WithTheAlertableCompensationFailedLog()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        context.Reply(SagaEvents.ShipmentResult, new ShipmentResult(Guid.NewGuid(), false, null, null, null, "Rejected."));
+        context.Reply(SagaEvents.RefundResult, new RefundResult(Guid.NewGuid(), [Guid.NewGuid()]));
+        // No ReleaseResult: the release times out.
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal("Failed", outcome.Status);
+        Assert.True(outcome.CompensationFailed);
+        Assert.Equal(["InventoryReserved", "PaymentCharged", "Failed"], context.StatusUpdates);
+        var alert = Assert.Single(context.Logs, e => e.EventId == SagaLogEvents.CompensationFailed);
+        Assert.Equal(LogLevel.Error, alert.Level);
+        Assert.Contains("ReleaseInventory", alert.Message);
+        Assert.DoesNotContain("RefundPayment", alert.Message);
+        Assert.Contains(OrderId(context).ToString(), alert.Message);
+    }
+
+    [Fact]
+    public async Task CompensationThatCannotBeSent_EndsFailed_WithoutWaitingForItsReply()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        context.Reply(SagaEvents.PaymentResult, new PaymentResult(Guid.NewGuid(), false, null, "Declined."));
+        context.ActivityResult = (name, _) => name switch
+        {
+            FulfillmentActivities.UpdateOrderStatus => true,
+            FulfillmentActivities.SendReleaseInventory => throw ActivityFailure(name),
+            _ => null,
+        };
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.True(outcome.CompensationFailed);
+        Assert.Equal("Failed", outcome.Status);
+        Assert.DoesNotContain("wait:ReleaseResult", context.Journal);
+        Assert.Contains(context.Logs, e => e.EventId == SagaLogEvents.CommandNotSent);
+        Assert.Single(context.Logs, e => e.EventId == SagaLogEvents.CompensationFailed);
+    }
+
+    [Fact]
+    public async Task ForwardCommandThatCannotBeSent_IsCompensatedLikeATimeout()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyCompensations(context);
+        context.ActivityResult = (name, _) => name switch
+        {
+            FulfillmentActivities.UpdateOrderStatus => true,
+            FulfillmentActivities.SendChargePayment => throw ActivityFailure(name),
+            _ => null,
+        };
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.DoesNotContain("wait:PaymentResult", context.Journal);
+        Assert.Equal("Compensated", outcome.Status);
+        Assert.Contains("activity:SendRefundPayment", context.Journal);
+        Assert.Contains("activity:SendReleaseInventory", context.Journal);
+    }
+
+    [Fact]
+    public async Task OrderWithoutPaymentOrShippingDetails_FailsWithoutSendingAnything()
+    {
+        var context = Context(Input() with { PaymentMethodToken = null });
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal(["status:Failed"], context.Journal);
+        Assert.Equal("Order is missing payment or shipping details.", outcome.Reason);
+    }
+
+    [Fact]
+    public async Task RejectedStatusUpdate_IsLogged_AndTheSagaCarriesOn()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        ReplyShipmentArranged(context, "FSC1");
+        context.ActivityResult = (name, input) => name == FulfillmentActivities.UpdateOrderStatus
+            ? ((OrderStatusChange)input!).Status != "PaymentCharged"
+            : null;
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal("Completed", outcome.Status);
+        Assert.Contains(context.Logs, e => e.EventId == SagaLogEvents.StatusUpdateRejected && e.Message.Contains("PaymentCharged"));
+    }
+
+    [Fact]
+    public async Task CustomStatus_ShowsTheStepInProgress()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        ReplyShipmentArranged(context, "FSC1");
+
+        await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal(
+            ["ReservingInventory", "ChargingPayment", "ArrangingShipment", "Completed"],
+            context.CustomStatuses.Cast<SagaProgress>().Select(p => p.Step));
+    }
+
+    [Fact]
+    public async Task TheSagaLogsWithTheOrderIdInScope_AndNeverThePaymentToken()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        ReplyShipmentArranged(context, "FSC1");
+
+        await OrderFulfillmentSaga.Run(context);
+
+        Assert.NotEmpty(context.Logs);
+        Assert.All(context.Logs, e => Assert.Equal(OrderId(context), e.ScopeValue("OrderId")));
+        Assert.DoesNotContain(context.Logs, e => e.AllText.Contains(Input().PaymentMethodToken!));
+    }
+
+    private static FulfillmentInput Input() => new(
+        Guid.Parse("7d1c4b52-0d8f-4f31-9a8e-1e6b2f0c9a01"),
+        "customer-1",
+        59.97m,
+        [new FulfillmentLine(Guid.NewGuid(), 3)],
+        "pm_test_visa_4242424242424242",
+        "Ada Lovelace",
+        "1 Analytical Engine Way",
+        Timeouts);
+
+    private static FakeOrchestrationContext Context(FulfillmentInput? input = null) => new(input ?? Input(), new CapturingLoggerProvider());
+
+    private static Guid OrderId(FakeOrchestrationContext context) => Guid.Parse(context.InstanceId);
+
+    private static void ReplyInventoryReserved(FakeOrchestrationContext context) =>
+        context.Reply(SagaEvents.InventoryResult, new InventoryResult(Guid.NewGuid(), true, Guid.NewGuid(), null));
+
+    private static void ReplyPaymentCharged(FakeOrchestrationContext context) =>
+        context.Reply(SagaEvents.PaymentResult, new PaymentResult(Guid.NewGuid(), true, Guid.NewGuid(), null));
+
+    private static void ReplyShipmentArranged(FakeOrchestrationContext context, string trackingNumber) =>
+        context.Reply(SagaEvents.ShipmentResult, new ShipmentResult(Guid.NewGuid(), true, Guid.NewGuid(), trackingNumber, new DateOnly(2026, 10, 7), null));
+
+    private static void ReplyCompensations(FakeOrchestrationContext context)
+    {
+        context.Reply(SagaEvents.RefundResult, new RefundResult(Guid.NewGuid(), []));
+        context.Reply(SagaEvents.ReleaseResult, new ReleaseResult(Guid.NewGuid(), Guid.NewGuid(), true));
+    }
+
+    private static TaskFailedException ActivityFailure(string activity) =>
+        new(activity, 1, new TaskFailureDetails("HttpRequestException", "Service Bus unavailable.", null, null, null));
+}

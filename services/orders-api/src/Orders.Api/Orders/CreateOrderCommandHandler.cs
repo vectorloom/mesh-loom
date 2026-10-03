@@ -50,10 +50,8 @@ public class CreateOrderCommandHandler(
         if (fraudCheckResult.RequiresReview)
         {
             // Pending -> PendingReview is an allowed edge, so the order is inserted as
-            // PendingReview and never starts fulfillment (see RequiresReview on OrderPlaced below).
-            // TODO(Milestone 4+): releasing a reviewed order (PendingReview -> Pending, then
-            // publishing a fulfillment-starting event) is out of scope for Milestone 3 -- see
-            // docs/architecture.md section 9.
+            // PendingReview and doesn't start fulfillment (see RequiresReview on OrderPlaced
+            // below) until a reviewer approves it (ReviewOrderCommandHandler, Milestone 4).
             order.TransitionTo(OrderStatus.PendingReview);
             logger.LogWarning(
                 OrderFlaggedForReview,

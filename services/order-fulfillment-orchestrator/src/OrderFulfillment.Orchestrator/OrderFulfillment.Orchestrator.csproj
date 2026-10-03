@@ -29,6 +29,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Loaded explicitly in Program.cs from the app's own folder. -->
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The commands and replies the saga exchanges with the workers. -->
     <ProjectReference Include="..\..\..\shared-building-blocks\src\Integration.EventBus\Integration.EventBus.csproj" />
     <!-- Typed downstream clients (resilience pipeline, connect timeout, X-Internal-Api-Key):

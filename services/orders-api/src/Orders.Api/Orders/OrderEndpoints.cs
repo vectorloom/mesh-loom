@@ -38,7 +38,8 @@ public static class OrderEndpoints
     }
 
     /// <summary>
-    /// Endpoints for the Processing-layer workers, not partners. Program.cs maps these into a
+    /// Endpoints for the Processing-layer workers, the fulfillment saga and back-office review,
+    /// not partners. Program.cs maps these into a
     /// route group requiring the "InternalService" policy (X-Internal-Api-Key), separate from the
     /// partner-facing /v1/orders group's JwtBearer "PartnerApi" policy.
     /// </summary>
@@ -64,6 +65,36 @@ public static class OrderEndpoints
         .ProducesProblem(StatusCodes.Status409Conflict)
         .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
+        group.MapPost("/orders/{id:guid}/approve", (Guid id, ReviewDecisionRequest? request, ISender mediator, CancellationToken cancellationToken) =>
+            ReviewAsync(new ReviewOrderCommand(id, ReviewDecision.Approve, request?.Reason), mediator, cancellationToken))
+        .WithName("ApproveOrder")
+        .WithSummary("Releases an order held for review: PendingReview -> Pending, then OrderPlaced (RequiresReview = false) through the outbox, which starts the fulfillment saga. Approving an already approved (Pending) order is a no-op.")
+        .Produces<OrderResponse>()
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status409Conflict)
+        .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+
+        group.MapPost("/orders/{id:guid}/reject", (Guid id, ReviewDecisionRequest? request, ISender mediator, CancellationToken cancellationToken) =>
+            ReviewAsync(new ReviewOrderCommand(id, ReviewDecision.Reject, request?.Reason), mediator, cancellationToken))
+        .WithName("RejectOrder")
+        .WithSummary("Rejects an order held for review: PendingReview -> Failed. Rejecting an already Failed order is a no-op.")
+        .Produces<OrderResponse>()
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status409Conflict)
+        .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+
         return group;
+    }
+
+    private static async Task<IResult> ReviewAsync(ReviewOrderCommand command, ISender mediator, CancellationToken cancellationToken)
+    {
+        var response = await mediator.Send(command, cancellationToken);
+        return response is null
+            ? Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.")
+            : Results.Ok(response);
     }
 }
