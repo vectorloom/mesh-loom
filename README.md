@@ -67,6 +67,15 @@ Compose refuses to start if any required value is missing (`infra/.env.example` 
 
 `InternalAuth:ApiKey` is the shared key for service-to-service calls: the endpoints the Processing-layer workers and the saga call (`POST /v1/reservations`, `GET /v1/reservations?orderId=`, `POST /v1/reservations/{id}/release`, `POST /v1/shipments`, `POST /v1/charges`, `GET /v1/charges?orderId=`, `POST /v1/charges/{id}/refund`, `POST /v1/carrier/shipments`, `PUT /v1/internal/orders/{id}/status`), and the review endpoints that release a flagged order (`POST /v1/internal/orders/{id}/approve` and `/reject`), require it in an `X-Internal-Api-Key` header and return `401` without it. Read endpoints such as `GET /v1/products` stay open. In each service's Swagger UI, **Authorize → InternalApiKey** sends the header on exactly those endpoints. See [docs/architecture.md](docs/architecture.md) sections 8 and 9.
 
+## Build and test
+
+```bash
+./build-all.sh                      # builds and tests every services/*/*.slnx (Docker needed for the Testcontainers tests)
+MESHLOOM_E2E=1 ./build-all.sh       # also runs the end-to-end tests against the running compose stack
+```
+
+The end-to-end tests (category `E2E`) place real orders through the compose stack and check that the fulfillment saga completes a normal order and compensates a declined one. They read the internal key from `infra/.env` (or `MESHLOOM_E2E_INTERNAL_API_KEY`). See [docs/architecture.md](docs/architecture.md) section 10.
+
 ## Repository layout
 
 This repo uses one solution per service rather than a single root solution. Each service is intentionally isolated so it can be opened, built, and tested independently. The design split is:
