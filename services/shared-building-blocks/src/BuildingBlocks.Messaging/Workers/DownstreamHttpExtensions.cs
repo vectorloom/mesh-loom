@@ -3,6 +3,7 @@ using BuildingBlocks.ServiceAuth;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Http.Resilience;
 
 namespace BuildingBlocks.Messaging.Workers;
 
@@ -33,19 +34,34 @@ public static class DownstreamHttpExtensions
     /// the whole attempt timeout. The base URL and connect timeout are read when a client is
     /// created, so test configuration overrides apply.
     /// </summary>
+    /// <param name="configure">Optional (Milestone 5): see <see cref="DownstreamApiClientOptions"/>.
+    /// The defaults are what every worker uses.</param>
     public static IHttpClientBuilder AddDownstreamApiClient<TClient>(
         this IServiceCollection services,
         string baseUrlKey,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        Action<DownstreamApiClientOptions>? configure = null)
         where TClient : class
     {
+        var options = new DownstreamApiClientOptions();
+        configure?.Invoke(options);
+
         var client = services.AddHttpClient<TClient>((sp, http) => http.BaseAddress = BaseUri(sp, baseUrlKey));
 
         // Handler order = registration order, outermost first: the resilience pipeline wraps the
         // key handler, so every retry attempt is a fresh request that gets the header stamped
         // again.
-        client.AddStandardResilienceHandler(configuration.GetSection(ResilienceSectionKey));
-        client.AddInternalApiKeyHandler();
+        var resilience = client.AddStandardResilienceHandler(configuration.GetSection(ResilienceSectionKey));
+        if (!options.RetryUnsafeMethods)
+        {
+            resilience.Configure(pipeline => pipeline.Retry.DisableForUnsafeHttpMethods());
+        }
+
+        if (options.SendInternalApiKey)
+        {
+            client.AddInternalApiKeyHandler();
+        }
+
         client.ConfigurePrimaryHttpMessageHandler(sp => new SocketsHttpHandler
         {
             ConnectTimeout = ConnectTimeout(sp.GetRequiredService<IConfiguration>()),
@@ -110,4 +126,20 @@ public static class DownstreamHttpExtensions
         // A trailing slash makes the clients' relative paths ("v1/...") resolve under it.
         return new Uri(value.TrimEnd('/') + "/");
     }
+}
+
+/// <summary>How <see cref="DownstreamHttpExtensions.AddDownstreamApiClient{TClient}"/> builds a
+/// client. Added in Milestone 5 for the Storefront, which calls APIs as a first-party client
+/// rather than as a Processing-layer service.</summary>
+public sealed class DownstreamApiClientOptions
+{
+    /// <summary>Stamp X-Internal-Api-Key on every request (default). Only the Processing-layer
+    /// workers and the saga hold that key; the Storefront turns it off.</summary>
+    public bool SendInternalApiKey { get; set; } = true;
+
+    /// <summary>Retry POST, PUT, PATCH and DELETE too (default). Safe for the workers, whose calls
+    /// are idempotent by OrderId or Idempotency-Key; turn it off for a call that isn't
+    /// (Orders.Api's POST /v1/orders has no idempotency key, so a retry could place a second
+    /// order).</summary>
+    public bool RetryUnsafeMethods { get; set; } = true;
 }

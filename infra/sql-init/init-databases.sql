@@ -31,6 +31,13 @@ BEGIN
 END;
 GO
 
+-- Milestone 5: the Storefront's customer accounts (ASP.NET Core Identity).
+IF DB_ID('StorefrontIdentity') IS NULL
+BEGIN
+    CREATE DATABASE StorefrontIdentity;
+END;
+GO
+
 IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = 'inventory_svc')
 BEGIN
     CREATE LOGIN inventory_svc WITH PASSWORD = '$(INVENTORY_SVC_PASSWORD)', CHECK_POLICY = OFF;
@@ -46,6 +53,12 @@ GO
 IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = 'orders_svc')
 BEGIN
     CREATE LOGIN orders_svc WITH PASSWORD = '$(ORDERS_SVC_PASSWORD)', CHECK_POLICY = OFF;
+END;
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = 'storefront_svc')
+BEGIN
+    CREATE LOGIN storefront_svc WITH PASSWORD = '$(STOREFRONT_SVC_PASSWORD)', CHECK_POLICY = OFF;
 END;
 GO
 
@@ -76,5 +89,15 @@ IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = 'orders_svc')
 BEGIN
     CREATE USER orders_svc FOR LOGIN orders_svc;
     ALTER ROLE db_owner ADD MEMBER orders_svc;
+END;
+GO
+
+USE StorefrontIdentity;
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = 'storefront_svc')
+BEGIN
+    CREATE USER storefront_svc FOR LOGIN storefront_svc;
+    ALTER ROLE db_owner ADD MEMBER storefront_svc;
 END;
 GO

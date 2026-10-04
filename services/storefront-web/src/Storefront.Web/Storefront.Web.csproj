@@ -1,9 +1,32 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>6f1d3c8e-5b7a-4c52-9e0f-2a8d4b1c7e93</UserSecretsId>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" />
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.Console" />
+    <PackageReference Include="Serilog.Sinks.Seq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The wire contracts of the two APIs the Storefront calls (server-side only). -->
+    <ProjectReference Include="..\..\..\orders-api\src\Orders.Contracts\Orders.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\inventory-api\src\Inventory.Contracts\Inventory.Contracts.csproj" />
+    <!-- AddDownstreamApiClient: the shared resilient HttpClient pipeline (docs/architecture.md
+         section 11). Service Bus and MassTransit arrive with it transitively; nothing here uses
+         them, the same trade-off Workers.Notification makes. -->
+    <ProjectReference Include="..\..\..\shared-building-blocks\src\BuildingBlocks.Messaging\BuildingBlocks.Messaging.csproj" />
+  </ItemGroup>
 
 </Project>
