@@ -25,6 +25,7 @@ public static class ReservationEndpoints
             {
                 ReserveOutcome.Success success => Results.Ok(success.Result),
                 ReserveOutcome.InsufficientStock insufficient => Results.UnprocessableEntity(insufficient.Result),
+                ReserveOutcome.AlreadyCancelled cancelled => Results.UnprocessableEntity(cancelled.Result),
                 ReserveOutcome.Conflict => Results.Problem(
                     statusCode: StatusCodes.Status409Conflict,
                     title: "Reservation conflict.",
@@ -38,6 +39,28 @@ public static class ReservationEndpoints
         .WithSummary("Reserve stock for an order. Idempotent, keyed by OrderId.")
         .Produces<ReservationResult>()
         .Produces<ReservationResult>(StatusCodes.Status422UnprocessableEntity)
+        .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapPost("/reservations/by-order/{orderId:guid}/release", async (
+            Guid orderId,
+            ReservationService reservations,
+            CancellationToken cancellationToken) =>
+        {
+            var outcome = await reservations.ReleaseByOrderAsync(orderId, cancellationToken);
+            return outcome switch
+            {
+                ReleaseOutcome.Success success => Results.Ok(success.Result),
+                _ => Results.Problem(
+                    statusCode: StatusCodes.Status409Conflict,
+                    title: "Reservation conflict.",
+                    detail: "The reservation changed concurrently. Retry the request."),
+            };
+        })
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .WithName("ReleaseReservationByOrder")
+        .WithSummary("Compensation keyed by OrderId: releases the order's reservation, or records a Cancelled tombstone if it has none, so a later reservation request for the order is refused. Idempotent.")
+        .Produces<ReservationResult>()
         .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapGet("/reservations", async (

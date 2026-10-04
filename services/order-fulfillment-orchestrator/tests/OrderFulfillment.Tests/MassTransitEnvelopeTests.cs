@@ -44,6 +44,30 @@ public sealed class MassTransitEnvelopeTests
         Assert.Equal("sb://servicebus-emulator/shipping-queue", json.RootElement.GetProperty("destinationAddress").GetString());
     }
 
+    [Fact]
+    public void Create_WithATimeToLive_SetsTheNativeTtl_AndTheEnvelopesExpirationTime()
+    {
+        var command = new ArrangeShipment(Guid.NewGuid(), Guid.NewGuid(), "Ada", "1 Way");
+        var sent = new DateTimeOffset(2026, 10, 3, 12, 0, 0, TimeSpan.Zero);
+
+        var message = MassTransitEnvelope.Create(command, "shipping-queue", command.OrderId, command.CommandId, sent, TimeSpan.FromMinutes(10));
+
+        Assert.Equal(TimeSpan.FromMinutes(10), message.TimeToLive);
+        using var json = JsonDocument.Parse(message.Body.ToString());
+        Assert.Equal(sent.AddMinutes(10), json.RootElement.GetProperty("expirationTime").GetDateTimeOffset());
+    }
+
+    [Fact]
+    public void Create_WithoutATimeToLive_WritesNoExpiration()
+    {
+        var command = new ArrangeShipment(Guid.NewGuid(), Guid.NewGuid(), "Ada", "1 Way");
+
+        var message = MassTransitEnvelope.Create(command, "shipping-queue", command.OrderId, command.CommandId, DateTimeOffset.UtcNow);
+
+        using var json = JsonDocument.Parse(message.Body.ToString());
+        Assert.False(json.RootElement.TryGetProperty("expirationTime", out _));
+    }
+
     [Theory]
     [InlineData("not json")]
     [InlineData("[]")]

@@ -31,6 +31,26 @@ public static class ShipmentEndpoints
         .WithSummary("Create a shipment for an order. Idempotent, keyed by OrderId.")
         .Produces<ShipmentResponse>();
 
+        group.MapPost("/shipments/by-order/{orderId:guid}/cancel", async (
+            Guid orderId,
+            ShipmentService shipments,
+            CancellationToken cancellationToken) =>
+        {
+            var response = await shipments.CancelByOrderAsync(orderId, cancellationToken);
+            return response is null
+                ? Results.Problem(
+                    statusCode: StatusCodes.Status409Conflict,
+                    title: "Shipment conflict.",
+                    detail: "The shipment changed concurrently. Retry the request.")
+                : Results.Ok(response);
+        })
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .WithName("CancelShipmentByOrder")
+        .WithSummary("Compensation keyed by OrderId: cancels the order's shipment, or records a Cancelled tombstone if it has none, so a later create for the order returns the tombstone. Idempotent.")
+        .Produces<CancelShipmentResponse>()
+        .ProducesProblem(StatusCodes.Status409Conflict);
+
         group.MapPut("/shipments/{id:guid}/carrier-details", async (
             Guid id,
             RecordCarrierDetailsRequest request,

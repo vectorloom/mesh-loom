@@ -46,6 +46,14 @@ public sealed class ArrangeShipmentConsumer(
             new CreateShipmentRequest(command.OrderId, command.RecipientName, command.ShippingAddress),
             cancellationToken);
 
+        if (shipment.Status == CancelledStatus)
+        {
+            // The saga already compensated this order: Shipping.Api returned the cancellation (or
+            // its tombstone) instead of creating a shipment (Milestone 4b).
+            await ReplyAlreadyCompensatedAsync(context, $"shipment {shipment.Id} is cancelled");
+            return;
+        }
+
         string trackingNumber;
         DateOnly estimatedDeliveryDate;
         if (shipment is { TrackingNumber: { } recordedTracking, EstimatedDeliveryDate: { } recordedEta })
@@ -60,6 +68,14 @@ public sealed class ArrangeShipmentConsumer(
                 new CreateCarrierShipmentRequest(shipment.Id, command.RecipientName, command.ShippingAddress),
                 idempotencyKey: shipment.Id.ToString(),
                 cancellationToken);
+
+            if (outcome.Booking is { Status: CarrierShipmentStatus.Cancelled })
+            {
+                // Cancelled at the carrier (or tombstoned there) by the saga's compensation while
+                // this delivery was in flight: don't record it as booked.
+                await ReplyAlreadyCompensatedAsync(context, $"the carrier booking for shipment {shipment.Id} is cancelled");
+                return;
+            }
 
             if (outcome.Booking is not { } booking)
             {
@@ -93,5 +109,19 @@ public sealed class ArrangeShipmentConsumer(
             command.OrderId,
             trackingNumber,
             estimatedDeliveryDate);
+    }
+
+    /// <summary>ShipmentResponse.Status of a shipment the saga's compensation cancelled.</summary>
+    public const string CancelledStatus = "Cancelled";
+
+    private async Task ReplyAlreadyCompensatedAsync(ConsumeContext<ArrangeShipment> context, string detail)
+    {
+        var command = context.Message;
+        await context.SendFulfillmentReply(new ShipmentFailed(command.OrderId, command.CommandId, FulfillmentReplies.AlreadyCompensated));
+        logger.LogWarning(
+            "ArrangeShipment for order {OrderId} refused: the order was already compensated ({Detail}); replied ShipmentFailed ({Reason}).",
+            command.OrderId,
+            detail,
+            FulfillmentReplies.AlreadyCompensated);
     }
 }

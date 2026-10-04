@@ -31,29 +31,15 @@ public sealed class InventoryApiClient(HttpClient http)
     }
 
     /// <summary>
-    /// GET /v1/reservations?orderId= -- the order's reservation in whatever status, or null (404)
-    /// when it never had one. Compensation looks a reservation up this way and never re-POSTs one,
-    /// which would reserve stock for an order that never reserved any.
+    /// POST /v1/reservations/by-order/{orderId}/release (Milestone 4b) -- compensation keyed by
+    /// OrderId in one call: releases the order's reservation, or records a Cancelled tombstone
+    /// (outcome AlreadyCancelled) when it has none, so a stale reservation request can't hold
+    /// stock later. Idempotent. A 409 (a concurrent change) is transient and retried.
     /// </summary>
-    public async Task<ReservationResult?> FindByOrderAsync(Guid orderId, CancellationToken cancellationToken)
+    public async Task<ReservationResult> ReleaseByOrderAsync(Guid orderId, CancellationToken cancellationToken)
     {
-        using var response = await http.GetAsync($"v1/reservations?orderId={orderId}", cancellationToken);
-
-        if (response.StatusCode == HttpStatusCode.NotFound)
-        {
-            return null;
-        }
-
-        DownstreamResponse.ThrowIfFailed(response, "Inventory.Api GET /v1/reservations?orderId=");
-        return await ReadResultAsync(response, cancellationToken);
-    }
-
-    /// <summary>POST /v1/reservations/{id}/release -- idempotent: releasing an already released
-    /// reservation is a no-op that returns it.</summary>
-    public async Task<ReservationResult> ReleaseAsync(Guid reservationId, CancellationToken cancellationToken)
-    {
-        using var response = await http.PostAsync($"v1/reservations/{reservationId}/release", content: null, cancellationToken);
-        DownstreamResponse.ThrowIfFailed(response, "Inventory.Api POST /v1/reservations/{id}/release");
+        using var response = await http.PostAsync($"v1/reservations/by-order/{orderId}/release", content: null, cancellationToken);
+        DownstreamResponse.ThrowIfFailed(response, "Inventory.Api POST /v1/reservations/by-order/{orderId}/release");
         return await ReadResultAsync(response, cancellationToken);
     }
 

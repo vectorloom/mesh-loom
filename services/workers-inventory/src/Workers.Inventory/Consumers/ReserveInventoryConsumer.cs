@@ -58,17 +58,19 @@ public sealed class ReserveInventoryConsumer(
                     reservation.Message);
                 break;
 
-            case ReservationOutcome.Released:
-                // The order was already compensated: this reserve arrived after its release, and
-                // Inventory.Api replays the released reservation instead of holding stock again.
+            case ReservationOutcome.AlreadyCancelled or ReservationOutcome.Released:
+                // The order was already compensated: this reserve arrived after its release (or
+                // after a release that left a tombstone), so Inventory.Api refused it rather than
+                // hold stock for a dead order (Milestone 4b).
                 await context.SendFulfillmentReply(new InventoryReservationFailed(
                     command.OrderId,
                     command.CommandId,
-                    "The order's reservation was already released."));
+                    FulfillmentReplies.AlreadyCompensated));
                 logger.LogWarning(
-                    "Reservation {ReservationId} for order {OrderId} was already released; replied InventoryReservationFailed.",
+                    "Reservation request for order {OrderId} refused: the order was already compensated (reservation {ReservationId}); replied InventoryReservationFailed ({Reason}).",
+                    command.OrderId,
                     reservation.ReservationId,
-                    command.OrderId);
+                    FulfillmentReplies.AlreadyCompensated);
                 break;
 
             default:

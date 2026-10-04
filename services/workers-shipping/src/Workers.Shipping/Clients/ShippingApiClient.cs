@@ -21,6 +21,20 @@ public sealed class ShippingApiClient(HttpClient http)
             ?? throw new NonTransientDownstreamException("Shipping.Api returned an empty shipment.", response.StatusCode);
     }
 
+    /// <summary>
+    /// POST /v1/shipments/by-order/{orderId}/cancel (Milestone 4b): cancels the order's shipment,
+    /// or records a Cancelled tombstone when it has none. Idempotent. A 409 (a concurrent change)
+    /// is transient and retried.
+    /// </summary>
+    public async Task<CancelShipmentResponse> CancelByOrderAsync(Guid orderId, CancellationToken cancellationToken)
+    {
+        using var response = await http.PostAsync($"v1/shipments/by-order/{orderId}/cancel", content: null, cancellationToken);
+        DownstreamResponse.ThrowIfFailed(response, "Shipping.Api POST /v1/shipments/by-order/{orderId}/cancel");
+
+        return await response.Content.ReadFromJsonAsync<CancelShipmentResponse>(cancellationToken)
+            ?? throw new NonTransientDownstreamException("Shipping.Api returned an empty cancellation.", response.StatusCode);
+    }
+
     /// <summary>PUT /v1/shipments/{id}/carrier-details. Idempotent: the same details again
     /// change nothing. A 404 (unknown shipment) is non-transient.</summary>
     public async Task RecordCarrierDetailsAsync(Guid shipmentId, RecordCarrierDetailsRequest request, CancellationToken cancellationToken)

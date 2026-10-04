@@ -102,6 +102,42 @@ public class ArrangeShipmentConsumerTests
     }
 
     [Fact]
+    public async Task CancelledShipment_IsAFailureReply_AlreadyCompensated_WithoutBookingTheCarrier()
+    {
+        // A stale ArrangeShipment for an order the saga already compensated: Shipping.Api returns
+        // the cancellation tombstone instead of creating a shipment (Milestone 4b).
+        await using var host = await WorkerTestHost.StartAsync();
+        var command = NewCommand();
+        RespondWithShipment(host, command, Guid.NewGuid(), status: "Cancelled");
+
+        await host.DeliverAsync(command);
+
+        Assert.Empty(host.Carrier.Requests);
+        var reply = Assert.Single(host.Harness.Sent.Select<ShipmentFailed>().ToList());
+        Assert.Equal(FulfillmentReplies.AlreadyCompensated, reply.Context.Message.Reason);
+        Assert.Empty(Faults(host));
+    }
+
+    [Fact]
+    public async Task BookingCancelledAtTheCarrier_IsAFailureReply_AndNothingIsRecorded()
+    {
+        await using var host = await WorkerTestHost.StartAsync();
+        var command = NewCommand();
+        var shipmentId = Guid.NewGuid();
+        RespondWithShipment(host, command, shipmentId);
+        host.Carrier.Respond = (_, _, _) => Task.FromResult(StubApiHandler.Json(
+            HttpStatusCode.OK,
+            new CarrierShipmentResult(Guid.NewGuid(), shipmentId, string.Empty, default, CarrierShipmentStatus.Cancelled)));
+
+        await host.DeliverAsync(command);
+
+        Assert.DoesNotContain(host.ShippingApi.Requests, r => r.Method == HttpMethod.Put);
+        var reply = Assert.Single(host.Harness.Sent.Select<ShipmentFailed>().ToList());
+        Assert.Equal(FulfillmentReplies.AlreadyCompensated, reply.Context.Message.Reason);
+        Assert.Empty(host.Harness.Sent.Select<ShipmentArranged>().ToList());
+    }
+
+    [Fact]
     public async Task SameMessageDeliveredTwice_ReusesTheCarrierShipment_ViaTheShipmentIdIdempotencyKey()
     {
         // Shipping.Api is idempotent by OrderId, so both deliveries get the same ShipmentId back,
@@ -279,14 +315,15 @@ public class ArrangeShipmentConsumerTests
         ArrangeShipment command,
         Guid shipmentId,
         string? trackingNumber = null,
-        HttpStatusCode carrierDetailsStatus = HttpStatusCode.OK)
+        HttpStatusCode carrierDetailsStatus = HttpStatusCode.OK,
+        string status = "Created")
     {
         var shipment = new ShipmentResponse(
             shipmentId,
             command.OrderId,
             command.RecipientName,
             command.ShippingAddress,
-            "Created",
+            status,
             DateTimeOffset.UtcNow,
             trackingNumber,
             trackingNumber is null ? null : Eta);

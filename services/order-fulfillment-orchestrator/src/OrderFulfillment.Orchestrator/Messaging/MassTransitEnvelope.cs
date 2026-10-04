@@ -38,7 +38,13 @@ public static class MassTransitEnvelope
     /// native message; the MessageId is the envelope's, so a deterministic id gives a re-sent
     /// command the same identity.
     /// </summary>
-    public static ServiceBusMessage Create<T>(T message, string queueName, Guid correlationId, Guid messageId, DateTimeOffset sentTime)
+    public static ServiceBusMessage Create<T>(
+        T message,
+        string queueName,
+        Guid correlationId,
+        Guid messageId,
+        DateTimeOffset sentTime,
+        TimeSpan? timeToLive = null)
         where T : notnull
     {
         // The runtime type, not T: a message passed as an interface must still be written (and
@@ -57,12 +63,24 @@ public static class MassTransitEnvelope
             ["headers"] = new JsonObject(),
         };
 
-        return new ServiceBusMessage(BinaryData.FromString(envelope.ToJsonString()))
+        var serviceBusMessage = new ServiceBusMessage(BinaryData.FromString(envelope.ToJsonString()))
         {
             ContentType = ContentType,
             MessageId = messageId.ToString(),
             CorrelationId = correlationId.ToString(),
         };
+
+        if (timeToLive is { } ttl)
+        {
+            // Both: the native TimeToLive is what Service Bus expires, and the envelope's
+            // expirationTime is what MassTransit reads into ConsumeContext.ExpirationTime and
+            // carries onto its delayed-redelivery copies (docs/architecture.md section 2a).
+            serviceBusMessage.TimeToLive = ttl;
+            envelope["expirationTime"] = (sentTime + ttl).UtcDateTime.ToString("O");
+            serviceBusMessage.Body = BinaryData.FromString(envelope.ToJsonString());
+        }
+
+        return serviceBusMessage;
     }
 
     /// <summary>Parses an envelope MassTransit (or <see cref="Create{T}"/>) wrote. Throws

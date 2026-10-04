@@ -117,6 +117,7 @@ public sealed class StarterAndRelayTests
             { new ShipmentFailed(orderId, commandId, "Rejected."), SagaEvents.ShipmentResult },
             { new InventoryReleased(orderId, commandId, null, false), SagaEvents.ReleaseResult },
             { new PaymentRefunded(orderId, commandId, []), SagaEvents.RefundResult },
+            { new ShipmentCancelled(orderId, commandId, null, false), SagaEvents.CancelResult },
         };
     }
 

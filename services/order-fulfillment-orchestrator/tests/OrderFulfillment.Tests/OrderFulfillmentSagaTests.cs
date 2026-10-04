@@ -49,8 +49,22 @@ public sealed class OrderFulfillmentSagaTests
 
         await OrderFulfillmentSaga.Run(context);
 
-        // Three steps with the step timeout, then refund and release with the compensation one.
-        Assert.Equal([Timeouts.Step, Timeouts.Step, Timeouts.Step, Timeouts.Compensation, Timeouts.Compensation], context.Timers);
+        // Three steps with the step timeout, then refund, release and cancel with the compensation one.
+        Assert.Equal([Timeouts.Step, Timeouts.Step, Timeouts.Step, Timeouts.Compensation, Timeouts.Compensation, Timeouts.Compensation], context.Timers);
+    }
+
+    [Fact]
+    public async Task PerStepTimeouts_OverrideTheStepTimeout_ForTheirStepOnly()
+    {
+        var timeouts = Timeouts with { Payment = TimeSpan.FromSeconds(20) };
+        var context = Context(Input() with { Timeouts = timeouts });
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        ReplyShipmentArranged(context, "FSC1");
+
+        await OrderFulfillmentSaga.Run(context);
+
+        Assert.Equal([Timeouts.Step, TimeSpan.FromSeconds(20), Timeouts.Step], context.Timers);
     }
 
     [Fact]
@@ -88,7 +102,7 @@ public sealed class OrderFulfillmentSagaTests
     }
 
     [Fact]
-    public async Task ShipmentFailure_RefundsAndReleases_AndEndsCompensated()
+    public async Task ShipmentFailure_RefundsReleasesAndCancelsTheShipment_AndEndsCompensated()
     {
         var context = Context();
         ReplyInventoryReserved(context);
@@ -103,7 +117,8 @@ public sealed class OrderFulfillmentSagaTests
                 "activity:SendReserveInventory", "wait:InventoryResult", "status:InventoryReserved",
                 "activity:SendChargePayment", "wait:PaymentResult", "status:PaymentCharged",
                 "activity:SendArrangeShipment", "wait:ShipmentResult",
-                "activity:SendRefundPayment", "activity:SendReleaseInventory", "wait:RefundResult", "wait:ReleaseResult",
+                "activity:SendRefundPayment", "activity:SendReleaseInventory", "activity:SendCancelShipment",
+                "wait:RefundResult", "wait:ReleaseResult", "wait:CancelResult",
                 "status:Compensated",
             ],
             context.Journal);
@@ -148,7 +163,7 @@ public sealed class OrderFulfillmentSagaTests
     }
 
     [Fact]
-    public async Task ShipmentTimeout_RefundsAndReleases()
+    public async Task ShipmentTimeout_RefundsReleasesAndCancelsTheShipment()
     {
         var context = Context();
         ReplyInventoryReserved(context);
@@ -163,6 +178,19 @@ public sealed class OrderFulfillmentSagaTests
             context.StatusUpdates);
         Assert.Contains("activity:SendRefundPayment", context.Journal);
         Assert.Contains("activity:SendReleaseInventory", context.Journal);
+        Assert.Contains("activity:SendCancelShipment", context.Journal);
+    }
+
+    [Fact]
+    public async Task DeclineOrPaymentTimeout_NeverCancelsAShipment()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyCompensations(context);
+
+        await OrderFulfillmentSaga.Run(context);
+
+        Assert.DoesNotContain("activity:SendCancelShipment", context.Journal);
     }
 
     [Fact]
@@ -173,6 +201,7 @@ public sealed class OrderFulfillmentSagaTests
         ReplyPaymentCharged(context);
         context.Reply(SagaEvents.ShipmentResult, new ShipmentResult(Guid.NewGuid(), false, null, null, null, "Rejected."));
         context.Reply(SagaEvents.RefundResult, new RefundResult(Guid.NewGuid(), [Guid.NewGuid()]));
+        context.Reply(SagaEvents.CancelResult, new CancelShipmentResult(Guid.NewGuid(), null, false));
         // No ReleaseResult: the release times out.
 
         var outcome = await OrderFulfillmentSaga.Run(context);
@@ -184,6 +213,7 @@ public sealed class OrderFulfillmentSagaTests
         Assert.Equal(LogLevel.Error, alert.Level);
         Assert.Contains("ReleaseInventory", alert.Message);
         Assert.DoesNotContain("RefundPayment", alert.Message);
+        Assert.DoesNotContain("CancelShipment", alert.Message);
         Assert.Contains(OrderId(context).ToString(), alert.Message);
     }
 
@@ -315,6 +345,7 @@ public sealed class OrderFulfillmentSagaTests
     {
         context.Reply(SagaEvents.RefundResult, new RefundResult(Guid.NewGuid(), []));
         context.Reply(SagaEvents.ReleaseResult, new ReleaseResult(Guid.NewGuid(), Guid.NewGuid(), true));
+        context.Reply(SagaEvents.CancelResult, new CancelShipmentResult(Guid.NewGuid(), Guid.NewGuid(), true));
     }
 
     private static TaskFailedException ActivityFailure(string activity) =>

@@ -9,7 +9,8 @@ namespace OrderFulfillment.Orchestrator.Saga;
 /// <summary>
 /// The saga's activities: all of its I/O. Each send activity builds one command with a
 /// deterministic CommandId (<see cref="CommandIds"/>) and sends it, in MassTransit's envelope, to
-/// the worker's queue with CorrelationId = OrderId. A retried activity therefore re-sends an
+/// the worker's queue with CorrelationId = OrderId. Forward commands carry a time-to-live equal to
+/// the step's reply timeout (Milestone 4b); compensations don't expire. A retried activity therefore re-sends an
 /// identical command, and the worker's own idempotency (keyed by OrderId) makes the repeat
 /// harmless.
 /// </summary>
@@ -23,6 +24,7 @@ public sealed class FulfillmentActivities(
     public const string SendArrangeShipment = nameof(SendArrangeShipment);
     public const string SendReleaseInventory = nameof(SendReleaseInventory);
     public const string SendRefundPayment = nameof(SendRefundPayment);
+    public const string SendCancelShipment = nameof(SendCancelShipment);
     public const string UpdateOrderStatus = nameof(UpdateOrderStatus);
 
     [Function(SendReserveInventory)]
@@ -34,6 +36,7 @@ public sealed class FulfillmentActivities(
                 input.OrderId,
                 input.Lines.Select(line => new ReserveInventoryLine(line.ProductId, line.Quantity)).ToList()),
             input.OrderId,
+            input.Timeouts.ForInventory,
             cancellationToken);
 
     [Function(SendChargePayment)]
@@ -48,6 +51,7 @@ public sealed class FulfillmentActivities(
                 input.RecipientName!,
                 input.ShippingAddress!),
             input.OrderId,
+            input.Timeouts.ForPayment,
             cancellationToken);
 
     [Function(SendArrangeShipment)]
@@ -56,24 +60,29 @@ public sealed class FulfillmentActivities(
             ArrangeShipment.QueueName,
             new ArrangeShipment(CommandIds.For<ArrangeShipment>(input.OrderId), input.OrderId, input.RecipientName!, input.ShippingAddress!),
             input.OrderId,
+            input.Timeouts.ForShipment,
             cancellationToken);
 
     [Function(SendReleaseInventory)]
     public Task SendReleaseInventoryAsync([ActivityTrigger] Guid orderId, CancellationToken cancellationToken) =>
-        SendAsync(ReleaseInventory.QueueName, new ReleaseInventory(CommandIds.For<ReleaseInventory>(orderId), orderId), orderId, cancellationToken);
+        SendAsync(ReleaseInventory.QueueName, new ReleaseInventory(CommandIds.For<ReleaseInventory>(orderId), orderId), orderId, timeToLive: null, cancellationToken);
 
     [Function(SendRefundPayment)]
     public Task SendRefundPaymentAsync([ActivityTrigger] Guid orderId, CancellationToken cancellationToken) =>
-        SendAsync(RefundPayment.QueueName, new RefundPayment(CommandIds.For<RefundPayment>(orderId), orderId), orderId, cancellationToken);
+        SendAsync(RefundPayment.QueueName, new RefundPayment(CommandIds.For<RefundPayment>(orderId), orderId), orderId, timeToLive: null, cancellationToken);
+
+    [Function(SendCancelShipment)]
+    public Task SendCancelShipmentAsync([ActivityTrigger] Guid orderId, CancellationToken cancellationToken) =>
+        SendAsync(CancelShipment.QueueName, new CancelShipment(CommandIds.For<CancelShipment>(orderId), orderId), orderId, timeToLive: null, cancellationToken);
 
     [Function(UpdateOrderStatus)]
     public Task<bool> UpdateOrderStatusAsync([ActivityTrigger] OrderStatusChange change, CancellationToken cancellationToken) =>
         ordersApi.UpdateStatusAsync(change.OrderId, change.Status, change.Reason, cancellationToken);
 
-    private async Task SendAsync<T>(string queueName, T command, Guid orderId, CancellationToken cancellationToken)
+    private async Task SendAsync<T>(string queueName, T command, Guid orderId, TimeSpan? timeToLive, CancellationToken cancellationToken)
         where T : Integration.EventBus.IIntegrationCommand
     {
-        await commandSender.SendAsync(queueName, command, orderId, cancellationToken);
+        await commandSender.SendAsync(queueName, command, orderId, timeToLive, cancellationToken);
 
         // Never the command itself: ChargePayment carries the payment token.
         logger.LogInformation(

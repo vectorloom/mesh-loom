@@ -475,6 +475,12 @@ services:
       # than a worker's whole retry window). Shorten in infra/.env to demo a timeout.
       Fulfillment__StepTimeout: ${FULFILLMENT_STEP_TIMEOUT:-00:10:00}
       Fulfillment__CompensationTimeout: ${FULFILLMENT_COMPENSATION_TIMEOUT:-00:10:00}
+      # Optional per-step overrides (Milestone 4b), each also its forward command's message
+      # time-to-live; unset, each step uses the step timeout. The stale-command E2E test shortens
+      # the payment and inventory ones.
+      Fulfillment__InventoryTimeout: ${FULFILLMENT_INVENTORY_TIMEOUT:-${FULFILLMENT_STEP_TIMEOUT:-00:10:00}}
+      Fulfillment__PaymentTimeout: ${FULFILLMENT_PAYMENT_TIMEOUT:-${FULFILLMENT_STEP_TIMEOUT:-00:10:00}}
+      Fulfillment__ShipmentTimeout: ${FULFILLMENT_SHIPMENT_TIMEOUT:-${FULFILLMENT_STEP_TIMEOUT:-00:10:00}}
     ports:
       - "5111:80"
     healthcheck:

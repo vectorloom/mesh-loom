@@ -5,6 +5,9 @@ namespace Shipping.Domain;
 public enum ShipmentStatus
 {
     Created = 0,
+
+    /// <summary>Cancelled by the saga's compensation (Milestone 4b). Terminal.</summary>
+    Cancelled = 1,
 }
 
 /// <summary>
@@ -35,8 +38,45 @@ public class Shipment
     /// <summary>The carrier's estimated delivery date, recorded with <see cref="TrackingNumber"/>.</summary>
     public DateOnly? EstimatedDeliveryDate { get; private set; }
 
+    /// <summary>When the saga's compensation cancelled it (Milestone 4b).</summary>
+    public DateTimeOffset? CancelledAt { get; private set; }
+
+    /// <summary>
+    /// True for a tombstone: a cancellation recorded for an order that had no shipment yet
+    /// (Milestone 4b). It reserves the OrderId, so a later create for that order (a stuck or
+    /// resubmitted ArrangeShipment) returns this cancelled record instead of a new shipment.
+    /// </summary>
+    public bool IsTombstone { get; private set; }
+
     [Timestamp]
     public byte[] RowVersion { get; set; } = [];
+
+    /// <summary>A cancelled placeholder for an order that never had a shipment.</summary>
+    public static Shipment Tombstone(Guid orderId, DateTimeOffset now) => new()
+    {
+        Id = Guid.NewGuid(),
+        OrderId = orderId,
+        RecipientName = string.Empty,
+        Address = string.Empty,
+        Status = ShipmentStatus.Cancelled,
+        CreatedAt = now,
+        CancelledAt = now,
+        IsTombstone = true,
+    };
+
+    /// <summary>Marks the shipment cancelled. Idempotent: false (nothing to write) if it already
+    /// was.</summary>
+    public bool Cancel(DateTimeOffset now)
+    {
+        if (Status == ShipmentStatus.Cancelled)
+        {
+            return false;
+        }
+
+        Status = ShipmentStatus.Cancelled;
+        CancelledAt = now;
+        return true;
+    }
 
     /// <summary>
     /// Records the carrier booking. Idempotent: recording the same details again changes nothing

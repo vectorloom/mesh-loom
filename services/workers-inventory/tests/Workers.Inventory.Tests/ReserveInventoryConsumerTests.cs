@@ -74,19 +74,23 @@ public class ReserveInventoryConsumerTests
         Assert.Empty(DeadLettered(host));
     }
 
-    [Fact]
-    public async Task AlreadyReleasedReservation_IsAFailureReply_NotStockHeldAgain()
+    [Theory]
+    [InlineData(ReservationOutcome.AlreadyCancelled)]
+    [InlineData(ReservationOutcome.Released)]
+    public async Task CompensatedOrder_IsAFailureReply_AlreadyCompensated(ReservationOutcome outcome)
     {
-        // A reserve that reaches the worker after the saga already compensated the order:
-        // Inventory.Api replays the released reservation.
+        // A stale reserve reaching an order the saga already compensated: Inventory.Api answers with
+        // the tombstone (AlreadyCancelled) instead of reserving (Milestone 4b).
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
-        host.InventoryApi.Respond = (_, _, _) => Task.FromResult(Reservation(command, ReservationOutcome.Released));
+        host.InventoryApi.Respond = (_, _, _) => Task.FromResult(Reservation(command, outcome, HttpStatusCode.UnprocessableEntity));
 
         await host.DeliverAsync(command);
 
-        Assert.Single(host.Harness.Sent.Select<InventoryReservationFailed>().ToList());
+        var reply = Assert.Single(host.Harness.Sent.Select<InventoryReservationFailed>().ToList());
+        Assert.Equal(FulfillmentReplies.AlreadyCompensated, reply.Context.Message.Reason);
         Assert.Empty(host.Harness.Sent.Select<InventoryReserved>().ToList());
+        Assert.Empty(Faults(host));
     }
 
     [Fact]
@@ -270,6 +274,7 @@ public class ReserveInventoryConsumerTests
             {
                 ReservationOutcome.Reserved => "Stock reserved.",
                 ReservationOutcome.Released => "Reservation released.",
+                ReservationOutcome.AlreadyCancelled => "The order was already compensated; nothing was reserved.",
                 _ => "Insufficient stock for one or more lines.",
             },
             command.Lines.Select(l => new ReservationLineRequest(l.ProductId, l.Quantity)).ToList()));

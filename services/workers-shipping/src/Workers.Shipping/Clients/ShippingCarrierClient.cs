@@ -48,6 +48,20 @@ public sealed class ShippingCarrierClient(HttpClient http)
         return new CarrierBookingOutcome(booking, null);
     }
 
+    /// <summary>
+    /// POST /v1/carrier/shipments/{shipmentId}/cancel (Milestone 4b): cancels the carrier booking
+    /// for the shipment. Idempotent; a shipment the carrier never booked gets a cancellation
+    /// tombstone, so a late booking for it is refused.
+    /// </summary>
+    public async Task<CarrierShipmentResult> CancelAsync(Guid shipmentId, CancellationToken cancellationToken)
+    {
+        using var response = await http.PostAsync($"v1/carrier/shipments/{shipmentId}/cancel", content: null, cancellationToken);
+        DownstreamResponse.ThrowIfFailed(response, "FakeShippingCarrier POST /v1/carrier/shipments/{shipmentId}/cancel");
+
+        return await response.Content.ReadFromJsonAsync<CarrierShipmentResult>(cancellationToken)
+            ?? throw new NonTransientDownstreamException("FakeShippingCarrier returned an empty cancellation.", response.StatusCode);
+    }
+
     private static async Task<ProblemDetails?> ReadProblemAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         try

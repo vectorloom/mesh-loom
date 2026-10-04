@@ -1,0 +1,89 @@
+using Integration.EventBus;
+using Integration.EventBus.Commands;
+using Microsoft.Extensions.Logging.Abstractions;
+using OrderFulfillment.Orchestrator.Clients;
+using OrderFulfillment.Orchestrator.Messaging;
+using OrderFulfillment.Orchestrator.Saga;
+
+namespace OrderFulfillment.Tests;
+
+/// <summary>
+/// The send activities (Milestone 4b): each command goes to its queue with a deterministic
+/// CommandId, and forward commands expire with their step's reply timeout while compensations
+/// never expire.
+/// </summary>
+public sealed class FulfillmentActivitiesTests
+{
+    private static readonly SagaTimeouts Timeouts = new(TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(9), Inventory: TimeSpan.FromMinutes(3), Payment: TimeSpan.FromSeconds(20));
+
+    private readonly RecordingSender _sender = new();
+
+    [Fact]
+    public async Task ForwardCommands_ExpireWithTheirStepsTimeout()
+    {
+        var activities = Activities();
+        var input = Input();
+
+        await activities.SendReserveInventoryAsync(input, CancellationToken.None);
+        await activities.SendChargePaymentAsync(input, CancellationToken.None);
+        await activities.SendArrangeShipmentAsync(input, CancellationToken.None);
+
+        Assert.Collection(
+            _sender.Sent,
+            sent => AssertSent<ReserveInventory>(sent, "inventory-queue", input.OrderId, TimeSpan.FromMinutes(3)),
+            sent => AssertSent<ChargePayment>(sent, "payment-queue", input.OrderId, TimeSpan.FromSeconds(20)),
+            sent => AssertSent<ArrangeShipment>(sent, "shipping-queue", input.OrderId, TimeSpan.FromMinutes(10)));
+    }
+
+    [Fact]
+    public async Task Compensations_NeverExpire()
+    {
+        var activities = Activities();
+        var orderId = Guid.NewGuid();
+
+        await activities.SendRefundPaymentAsync(orderId, CancellationToken.None);
+        await activities.SendReleaseInventoryAsync(orderId, CancellationToken.None);
+        await activities.SendCancelShipmentAsync(orderId, CancellationToken.None);
+
+        Assert.Collection(
+            _sender.Sent,
+            sent => AssertSent<RefundPayment>(sent, "payment-queue", orderId, null),
+            sent => AssertSent<ReleaseInventory>(sent, "inventory-queue", orderId, null),
+            sent => AssertSent<CancelShipment>(sent, "shipping-queue", orderId, null));
+    }
+
+    private static void AssertSent<T>((string Queue, IIntegrationCommand Command, Guid CorrelationId, TimeSpan? Ttl) sent, string queue, Guid orderId, TimeSpan? ttl)
+        where T : IIntegrationCommand
+    {
+        Assert.Equal(queue, sent.Queue);
+        Assert.IsType<T>(sent.Command);
+        Assert.Equal(CommandIds.For<T>(orderId), sent.Command.CommandId);
+        Assert.Equal(orderId, sent.CorrelationId);
+        Assert.Equal(ttl, sent.Ttl);
+    }
+
+    private FulfillmentActivities Activities() =>
+        new(_sender, new OrdersApiClient(new HttpClient()), NullLogger<FulfillmentActivities>.Instance);
+
+    private static FulfillmentInput Input() => new(
+        Guid.NewGuid(),
+        "customer-1",
+        59.97m,
+        [new FulfillmentLine(Guid.NewGuid(), 3)],
+        "pm_test_visa_4242424242424242",
+        "Ada Lovelace",
+        "1 Analytical Engine Way",
+        Timeouts);
+
+    private sealed class RecordingSender : ICommandSender
+    {
+        public List<(string Queue, IIntegrationCommand Command, Guid CorrelationId, TimeSpan? Ttl)> Sent { get; } = [];
+
+        public Task SendAsync<T>(string queueName, T command, Guid correlationId, TimeSpan? timeToLive, CancellationToken cancellationToken)
+            where T : IIntegrationCommand
+        {
+            Sent.Add((queueName, command, correlationId, timeToLive));
+            return Task.CompletedTask;
+        }
+    }
+}

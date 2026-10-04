@@ -14,11 +14,13 @@ builder.Services.AddShippingWorker(builder.Configuration);
 builder.Services.AddMassTransit(x =>
 {
     x.AddConsumer<ArrangeShipmentConsumer, ArrangeShipmentConsumerDefinition>();
+    x.AddConsumer<CancelShipmentConsumer, CancelShipmentConsumerDefinition>();
 
     x.UsingAzureServiceBus((context, cfg) =>
     {
         cfg.UseServiceBusEmulatorHost(context);
-        cfg.WorkerReceiveEndpoint<ArrangeShipmentConsumer>(
+        // The saga sends both commands to shipping-queue (CancelShipment since Milestone 4b).
+        cfg.WorkerReceiveEndpoint<ArrangeShipmentConsumer, CancelShipmentConsumer>(
             context,
             context.GetRequiredService<IOptions<WorkerOptions>>().Value.ShippingQueue);
     });

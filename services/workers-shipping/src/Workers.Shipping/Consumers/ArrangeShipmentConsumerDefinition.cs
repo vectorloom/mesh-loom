@@ -31,3 +31,26 @@ public sealed class ArrangeShipmentConsumerDefinition : ConsumerDefinition<Arran
             _options,
             consumeContext => consumeContext.TryGetMessage<ArrangeShipment>(out var message) ? message.Message.OrderId : null);
 }
+
+/// <summary>The same pipeline for <see cref="CancelShipmentConsumer"/>, on the same queue.</summary>
+public sealed class CancelShipmentConsumerDefinition : ConsumerDefinition<CancelShipmentConsumer>
+{
+    private readonly WorkerOptions _options;
+
+    public CancelShipmentConsumerDefinition(IOptions<WorkerOptions> options)
+    {
+        _options = options.Value;
+        EndpointName = _options.ShippingQueue;
+    }
+
+    protected override void ConfigureConsumer(
+        IReceiveEndpointConfigurator endpointConfigurator,
+        IConsumerConfigurator<CancelShipmentConsumer> consumerConfigurator,
+        IRegistrationContext context) =>
+        consumerConfigurator.UseWorkerPipeline(
+            endpointConfigurator,
+            context,
+            _options.ShippingQueue,
+            _options,
+            consumeContext => consumeContext.TryGetMessage<CancelShipment>(out var message) ? message.Message.OrderId : null);
+}

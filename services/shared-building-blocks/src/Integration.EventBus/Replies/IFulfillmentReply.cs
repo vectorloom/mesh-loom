@@ -21,4 +21,12 @@ public interface IFulfillmentReply
 public static class FulfillmentReplies
 {
     public const string QueueName = "fulfillment-replies";
+
+    /// <summary>
+    /// The failure reason a worker replies with when a forward command (ReserveInventory,
+    /// ChargePayment, ArrangeShipment) reaches an order the saga already compensated: the API
+    /// returned the compensation's tombstone instead of acting (Milestone 4b). The saga has
+    /// finished by then, so the relay drops the reply; the reason is for the logs.
+    /// </summary>
+    public const string AlreadyCompensated = "AlreadyCompensated";
 }

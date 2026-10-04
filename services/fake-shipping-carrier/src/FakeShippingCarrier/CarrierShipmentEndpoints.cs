@@ -51,6 +51,14 @@ public static class CarrierShipmentEndpoints
         .Produces<CarrierShipmentResult>()
         .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
+        group.MapPost("/carrier/shipments/{shipmentId:guid}/cancel", (Guid shipmentId, CarrierShipmentService carrier) =>
+            Results.Ok(carrier.Cancel(shipmentId)))
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .WithName("CancelCarrierShipment")
+        .WithSummary("Cancels the booking for a shipment (by ShipmentId). Idempotent; a shipment never booked gets a cancellation tombstone, and a later booking for it returns the tombstone.")
+        .Produces<CarrierShipmentResult>();
+
         return group;
     }
 }

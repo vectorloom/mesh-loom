@@ -64,6 +64,19 @@ public sealed class ChargePaymentConsumer(
                     reason);
                 break;
 
+            case ChargeStatus.Voided or ChargeStatus.Refunded:
+                // The order was already compensated: the gateway refused this (stale) charge with
+                // the refund's tombstone, or replayed a charge that has since been refunded
+                // (Milestone 4b). Nothing new is charged.
+                await context.SendFulfillmentReply(new PaymentDeclined(command.OrderId, command.CommandId, FulfillmentReplies.AlreadyCompensated));
+                logger.LogWarning(
+                    "Charge for order {OrderId} with card {MaskedCardToken} refused: the order was already compensated ({ChargeStatus}); replied PaymentDeclined ({Reason}).",
+                    command.OrderId,
+                    maskedToken,
+                    charge.Status,
+                    FulfillmentReplies.AlreadyCompensated);
+                break;
+
             default:
                 throw new NonTransientDownstreamException(
                     $"FakePaymentGateway returned charge status {charge.Status} for a charge request.");

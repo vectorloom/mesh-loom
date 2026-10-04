@@ -54,9 +54,29 @@ public sealed record FulfillmentLine(Guid ProductId, int Quantity);
 /// the orchestrator, so a replay always sees the values the instance started with (an
 /// orchestrator must be deterministic). The starter fills them from <see cref="FulfillmentOptions"/>.
 /// </summary>
-/// <param name="Step">For ReserveInventory, ChargePayment and ArrangeShipment.</param>
-/// <param name="Compensation">For ReleaseInventory and RefundPayment.</param>
-public sealed record SagaTimeouts(TimeSpan Step, TimeSpan Compensation);
+/// <param name="Step">For ReserveInventory, ChargePayment and ArrangeShipment, unless overridden.</param>
+/// <param name="Compensation">For ReleaseInventory, RefundPayment and CancelShipment.</param>
+/// <param name="Inventory">Added in Milestone 4b: ReserveInventory's own timeout, if set.</param>
+/// <param name="Payment">Added in Milestone 4b: ChargePayment's own timeout, if set.</param>
+/// <param name="Shipment">Added in Milestone 4b: ArrangeShipment's own timeout, if set.</param>
+/// <remarks>
+/// A step's timeout is also its forward command's message time-to-live (Milestone 4b), so a
+/// command the saga has stopped waiting for expires instead of being acted on. The per-step values
+/// are nullable so the input of an instance started before they existed still deserializes.
+/// </remarks>
+public sealed record SagaTimeouts(
+    TimeSpan Step,
+    TimeSpan Compensation,
+    TimeSpan? Inventory = null,
+    TimeSpan? Payment = null,
+    TimeSpan? Shipment = null)
+{
+    public TimeSpan ForInventory => Inventory ?? Step;
+
+    public TimeSpan ForPayment => Payment ?? Step;
+
+    public TimeSpan ForShipment => Shipment ?? Step;
+}
 
 /// <summary>What the orchestration returns (its output in the task hub).</summary>
 /// <param name="Status">The order status the saga ended on: Completed, Compensated or Failed.</param>

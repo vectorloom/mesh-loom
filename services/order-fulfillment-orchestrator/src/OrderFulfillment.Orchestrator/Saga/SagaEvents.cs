@@ -14,6 +14,7 @@ public static class SagaEvents
     public const string ShipmentResult = nameof(ShipmentResult);
     public const string ReleaseResult = nameof(ReleaseResult);
     public const string RefundResult = nameof(RefundResult);
+    public const string CancelResult = nameof(CancelResult);
 
     /// <summary>The event name and payload for a reply.</summary>
     public static (string Name, object Payload) ToEvent(IFulfillmentReply reply) => reply switch
@@ -26,6 +27,7 @@ public static class SagaEvents
         ShipmentFailed r => (ShipmentResult, new ShipmentResult(r.CommandId, false, null, null, null, r.Reason)),
         InventoryReleased r => (ReleaseResult, new ReleaseResult(r.CommandId, r.ReservationId, r.StockReturned)),
         PaymentRefunded r => (RefundResult, new RefundResult(r.CommandId, r.RefundedChargeIds)),
+        ShipmentCancelled r => (CancelResult, new CancelShipmentResult(r.CommandId, r.ShipmentId, r.CarrierCancelled)),
         _ => throw new ArgumentException($"No saga event for reply type {reply.GetType().Name}.", nameof(reply)),
     };
 }
@@ -45,3 +47,5 @@ public sealed record ShipmentResult(
 public sealed record ReleaseResult(Guid CommandId, Guid? ReservationId, bool StockReturned);
 
 public sealed record RefundResult(Guid CommandId, IReadOnlyList<Guid> RefundedChargeIds);
+
+public sealed record CancelShipmentResult(Guid CommandId, Guid? ShipmentId, bool CarrierCancelled);

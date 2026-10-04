@@ -51,6 +51,16 @@ public static class ChargeEndpoints
         .Produces<IReadOnlyList<ChargeResult>>()
         .ProducesValidationProblem();
 
+        group.MapPost("/charges/by-order/{orderId:guid}/refund", (Guid orderId, HttpRequest httpRequest, PaymentGatewayService gateway) =>
+            TryGetIdempotencyKey(httpRequest, out var idempotencyKey, out var missingKeyProblem)
+                ? Results.Ok(gateway.RefundByOrder(orderId, idempotencyKey))
+                : missingKeyProblem)
+        .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .WithName("RefundOrder")
+        .WithSummary("Compensation keyed by OrderId: refunds every approved charge of the order, or records a Voided tombstone if it was never charged, so a later charge for it is refused. Idempotent.")
+        .Produces<OrderRefundResult>();
+
         group.MapPost("/charges/{id:guid}/refund", (
             Guid id,
             RefundRequest? request,

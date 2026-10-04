@@ -8,7 +8,10 @@ namespace OrderFulfillment.Orchestrator.Messaging;
 /// publish: topic operations hang on the Service Bus emulator (docs/architecture.md section 2a).</summary>
 public interface ICommandSender
 {
-    Task SendAsync<T>(string queueName, T command, Guid correlationId, CancellationToken cancellationToken)
+    /// <param name="timeToLive">The message time-to-live, for forward commands (Milestone 4b): a
+    /// command the saga no longer waits for expires instead of being acted on. Null for the
+    /// queue's default (compensations, which must always run).</param>
+    Task SendAsync<T>(string queueName, T command, Guid correlationId, TimeSpan? timeToLive, CancellationToken cancellationToken)
         where T : IIntegrationCommand;
 }
 
@@ -22,11 +25,11 @@ public sealed class ServiceBusCommandSender(ServiceBusClient client, TimeProvide
 {
     private readonly ConcurrentDictionary<string, ServiceBusSender> _senders = new();
 
-    public Task SendAsync<T>(string queueName, T command, Guid correlationId, CancellationToken cancellationToken)
+    public Task SendAsync<T>(string queueName, T command, Guid correlationId, TimeSpan? timeToLive, CancellationToken cancellationToken)
         where T : IIntegrationCommand
     {
         var sender = _senders.GetOrAdd(queueName, client.CreateSender);
-        var message = MassTransitEnvelope.Create(command, queueName, correlationId, command.CommandId, timeProvider.GetUtcNow());
+        var message = MassTransitEnvelope.Create(command, queueName, correlationId, command.CommandId, timeProvider.GetUtcNow(), timeToLive);
         return sender.SendMessageAsync(message, cancellationToken);
     }
 

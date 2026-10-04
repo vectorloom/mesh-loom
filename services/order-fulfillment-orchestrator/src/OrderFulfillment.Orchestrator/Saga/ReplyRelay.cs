@@ -30,6 +30,7 @@ public sealed class ReplyRelay(ILogger<ReplyRelay> logger)
         typeof(PaymentRefunded),
         typeof(ShipmentArranged),
         typeof(ShipmentFailed),
+        typeof(ShipmentCancelled),
     ];
 
     /// <returns>True if the event was raised, false if the reply was dropped.</returns>

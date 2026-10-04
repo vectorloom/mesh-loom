@@ -9,40 +9,28 @@ using Workers.Payment.Consumers;
 namespace Workers.Payment.Tests;
 
 /// <summary>
-/// RefundPaymentConsumer, the saga's payment compensation (Milestone 4): keyed by OrderId through
-/// GET /v1/charges?orderId=, never by re-POSTing a charge, and a successful no-op when there is
-/// nothing to refund.
+/// RefundPaymentConsumer, the saga's payment compensation: one call keyed by OrderId
+/// (POST /v1/charges/by-order/{orderId}/refund, Milestone 4b), never a re-POSTed charge, and a
+/// successful reply whether a charge was refunded or the order was voided.
 /// </summary>
 public class RefundPaymentConsumerTests
 {
     [Fact]
-    public async Task ApprovedCharge_IsLookedUpByOrderId_RefundedOncePerCharge_AndRepliedPaymentRefunded()
+    public async Task ChargedOrder_IsRefundedByOrder_AndRepliedPaymentRefunded()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
         var chargeId = Guid.NewGuid();
-        host.PaymentGateway.Respond = (request, _, _) => Task.FromResult(request.Method == HttpMethod.Get
-            ? Charges(Charge(command.OrderId, chargeId, ChargeStatus.Approved))
-            : StubApiHandler.Json(HttpStatusCode.OK, new RefundResult(Guid.NewGuid(), chargeId, 59.97m, ChargeStatus.Refunded)));
+        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Result(command.OrderId, voided: false, chargeId));
 
         await host.DeliverAsync(command);
 
-        Assert.Collection(
-            host.PaymentGateway.Requests,
-            lookup =>
-            {
-                Assert.Equal(HttpMethod.Get, lookup.Method);
-                Assert.Equal("/v1/charges", lookup.Path);
-                Assert.Equal(WorkerTestSettings.ApiKey, lookup.ApiKey);
-            },
-            refund =>
-            {
-                Assert.Equal(HttpMethod.Post, refund.Method);
-                Assert.Equal($"/v1/charges/{chargeId}/refund", refund.Path);
-                Assert.Equal(WorkerTestSettings.ApiKey, refund.ApiKey);
-                Assert.Equal(RefundPaymentConsumer.RefundIdempotencyKey(chargeId), refund.IdempotencyKey);
-            });
-        Assert.DoesNotContain(host.PaymentGateway.Requests, r => r.Method == HttpMethod.Post && r.Path == "/v1/charges");
+        var refund = Assert.Single(host.PaymentGateway.Requests);
+        Assert.Equal(HttpMethod.Post, refund.Method);
+        Assert.Equal($"/v1/charges/by-order/{command.OrderId}/refund", refund.Path);
+        Assert.Equal(WorkerTestSettings.ApiKey, refund.ApiKey);
+        Assert.Equal(RefundPaymentConsumer.RefundIdempotencyKey(command.OrderId), refund.IdempotencyKey);
+        Assert.DoesNotContain(host.PaymentGateway.Requests, r => r.Path == "/v1/charges");
 
         var reply = Assert.Single(host.Harness.Sent.Select<PaymentRefunded>().ToList());
         Assert.Equal("/fulfillment-replies", reply.Context.DestinationAddress!.AbsolutePath);
@@ -52,54 +40,33 @@ public class RefundPaymentConsumerTests
     }
 
     [Fact]
-    public async Task OrderNeverCharged_IsASuccessfulNoOp_WithNoChargeIds()
+    public async Task OrderNeverCharged_IsVoided_AndRepliedWithNoChargeIds()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
-        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charges());
+        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Result(command.OrderId, voided: true));
 
         await host.DeliverAsync(command);
 
-        Assert.Single(host.PaymentGateway.Requests); // the lookup, and nothing else
+        Assert.Single(host.PaymentGateway.Requests);
         var reply = Assert.Single(host.Harness.Sent.Select<PaymentRefunded>().ToList());
         Assert.Empty(reply.Context.Message.RefundedChargeIds);
         Assert.Empty(DeadLettered(host));
     }
 
     [Fact]
-    public async Task DeclinedAndAlreadyRefundedCharges_AreNotRefundedAgain()
+    public async Task SameCommandTwice_UsesTheSameIdempotencyKey()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
-        var refundedEarlier = Guid.NewGuid();
-        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charges(
-            Charge(command.OrderId, Guid.NewGuid(), ChargeStatus.Declined),
-            Charge(command.OrderId, refundedEarlier, ChargeStatus.Refunded)));
-
-        await host.DeliverAsync(command);
-
-        Assert.Single(host.PaymentGateway.Requests);
-        var reply = Assert.Single(host.Harness.Sent.Select<PaymentRefunded>().ToList());
-        Assert.Equal([refundedEarlier], reply.Context.Message.RefundedChargeIds);
-    }
-
-    [Fact]
-    public async Task SameCommandTwice_UsesTheSameRefundIdempotencyKey()
-    {
-        await using var host = await WorkerTestHost.StartAsync();
-        var command = NewCommand();
-        var chargeId = Guid.NewGuid();
-        host.PaymentGateway.Respond = (request, _, _) => Task.FromResult(request.Method == HttpMethod.Get
-            ? Charges(Charge(command.OrderId, chargeId, ChargeStatus.Approved))
-            : StubApiHandler.Json(HttpStatusCode.OK, new RefundResult(Guid.NewGuid(), chargeId, 59.97m, ChargeStatus.Refunded)));
+        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Result(command.OrderId, voided: true));
 
         await host.SendAsync(command);
         await host.SendAsync(command);
         await host.Harness.InactivityTask;
 
-        var refunds = host.PaymentGateway.Requests.Where(r => r.Method == HttpMethod.Post).ToList();
-        Assert.Equal(2, refunds.Count);
-        Assert.Single(refunds.Select(r => r.IdempotencyKey).Distinct());
+        Assert.Equal(2, host.PaymentGateway.Requests.Count);
+        Assert.Single(host.PaymentGateway.Requests.Select(r => r.IdempotencyKey).Distinct());
         Assert.Equal(2, host.Harness.Sent.Select<PaymentRefunded>().Count());
     }
 
@@ -122,7 +89,7 @@ public class RefundPaymentConsumerTests
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
-        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charges());
+        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Result(command.OrderId, voided: true));
 
         await host.DeliverAsync(command);
 
@@ -137,11 +104,8 @@ public class RefundPaymentConsumerTests
         return new RefundPayment(CommandIds.For<RefundPayment>(orderId), orderId);
     }
 
-    private static ChargeResult Charge(Guid orderId, Guid chargeId, ChargeStatus status) =>
-        new(chargeId, orderId, status, 59.97m, "************4242", status == ChargeStatus.Declined ? "Card declined by issuer." : null);
-
-    private static HttpResponseMessage Charges(params ChargeResult[] charges) =>
-        StubApiHandler.Json(HttpStatusCode.OK, charges);
+    private static HttpResponseMessage Result(Guid orderId, bool voided, params Guid[] refunded) =>
+        StubApiHandler.Json(HttpStatusCode.OK, new OrderRefundResult(orderId, voided, refunded));
 
     private static List<LogEntry> DeadLettered(WorkerTestHost host) =>
         host.Logs.Entries.Where(e => e.EventId == MessagingLogEvents.MessageDeadLettered).ToList();

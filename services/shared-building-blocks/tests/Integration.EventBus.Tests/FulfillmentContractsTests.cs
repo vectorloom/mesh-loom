@@ -39,6 +39,8 @@ public class FulfillmentContractsTests
         Assert.Equal(ReserveInventory.QueueName, ReleaseInventory.QueueName);
         Assert.Equal("payment-queue", ChargePayment.QueueName);
         Assert.Equal(ChargePayment.QueueName, RefundPayment.QueueName);
+        Assert.Equal("shipping-queue", ArrangeShipment.QueueName);
+        Assert.Equal(ArrangeShipment.QueueName, CancelShipment.QueueName);
         Assert.Equal("fulfillment-replies", FulfillmentReplies.QueueName);
     }
 
@@ -56,6 +58,8 @@ public class FulfillmentContractsTests
             new PaymentRefunded(orderId, commandId, [Guid.NewGuid()]),
             new ShipmentArranged(orderId, commandId, Guid.NewGuid(), "FSC123456789012", new DateOnly(2026, 10, 7)),
             new ShipmentFailed(orderId, commandId, "Rejected by the carrier."),
+            new ShipmentCancelled(orderId, commandId, Guid.NewGuid(), CarrierCancelled: true),
+            new PaymentDeclined(orderId, commandId, FulfillmentReplies.AlreadyCompensated),
         };
     }
 

@@ -71,12 +71,13 @@ public static class OrderFulfillmentSaga
 
             // 1. Reserve inventory.
             Progress("ReservingInventory");
-            var inventory = await SendAndWaitAsync<InventoryResult>(FulfillmentActivities.SendReserveInventory, _input, SagaEvents.InventoryResult);
+            var inventory = await SendAndWaitAsync<InventoryResult>(FulfillmentActivities.SendReserveInventory, _input, SagaEvents.InventoryResult, _input.Timeouts.ForInventory);
             if (inventory is null)
             {
                 // The reservation may still happen after the timeout, so release whatever the
-                // order holds (a no-op if nothing). Pending can only go to Failed, not Compensated.
-                return await CompensateAsync(refund: false, release: true, Failed, "Timed out waiting for the inventory reservation.");
+                // order holds; with nothing reserved, the release leaves a tombstone that refuses
+                // the late reservation. Pending can only go to Failed, not Compensated.
+                return await CompensateAsync(Compensation.Release, Failed, "Timed out waiting for the inventory reservation.");
             }
 
             if (!inventory.Reserved)
@@ -88,31 +89,34 @@ public static class OrderFulfillmentSaga
 
             // 2. Charge payment.
             Progress("ChargingPayment");
-            var payment = await SendAndWaitAsync<PaymentResult>(FulfillmentActivities.SendChargePayment, _input, SagaEvents.PaymentResult);
+            var payment = await SendAndWaitAsync<PaymentResult>(FulfillmentActivities.SendChargePayment, _input, SagaEvents.PaymentResult, _input.Timeouts.ForPayment);
             if (payment is null)
             {
-                // A late approval is possible, so refund as well (a no-op if nothing was charged).
-                return await CompensateAsync(refund: true, release: true, Compensated, "Timed out waiting for the payment.");
+                // A late charge is possible, so refund as well: with nothing charged yet, the
+                // refund leaves a Voided tombstone that refuses the late charge (Milestone 4b).
+                return await CompensateAsync(Compensation.Refund | Compensation.Release, Compensated, "Timed out waiting for the payment.");
             }
 
             if (!payment.Charged)
             {
-                return await CompensateAsync(refund: false, release: true, Compensated, payment.Reason ?? "Payment declined.");
+                return await CompensateAsync(Compensation.Release, Compensated, payment.Reason ?? "Payment declined.");
             }
 
             await SetStatusAsync("PaymentCharged", reason: null);
 
             // 3. Arrange shipment.
             Progress("ArrangingShipment");
-            var shipment = await SendAndWaitAsync<ShipmentResult>(FulfillmentActivities.SendArrangeShipment, _input, SagaEvents.ShipmentResult);
+            var shipment = await SendAndWaitAsync<ShipmentResult>(FulfillmentActivities.SendArrangeShipment, _input, SagaEvents.ShipmentResult, _input.Timeouts.ForShipment);
             if (shipment is null)
             {
-                return await CompensateAsync(refund: true, release: true, Compensated, "Timed out waiting for the shipment.");
+                // The shipment may still be created or booked late: cancel it too (a tombstone at
+                // Shipping.Api, and at the carrier, if nothing exists yet).
+                return await CompensateAsync(Compensation.All, Compensated, "Timed out waiting for the shipment.");
             }
 
             if (!shipment.Arranged)
             {
-                return await CompensateAsync(refund: true, release: true, Compensated, shipment.Reason ?? "The shipment could not be arranged.");
+                return await CompensateAsync(Compensation.All, Compensated, shipment.Reason ?? "The shipment could not be arranged.");
             }
 
             await SetStatusAsync("Shipped", $"Tracking number {shipment.TrackingNumber}.");
@@ -128,7 +132,7 @@ public static class OrderFulfillmentSaga
         /// wait timed out, or the command couldn't be sent at all (the activity failed after its
         /// retries), which the caller treats the same way.
         /// </summary>
-        private async Task<T?> SendAndWaitAsync<T>(string sendActivity, object activityInput, string eventName)
+        private async Task<T?> SendAndWaitAsync<T>(string sendActivity, object activityInput, string eventName, TimeSpan timeout)
             where T : class
         {
             if (!await TrySendAsync(sendActivity, activityInput))
@@ -136,7 +140,7 @@ public static class OrderFulfillmentSaga
                 return null;
             }
 
-            return await WaitForReplyAsync<T>(eventName, _input.Timeouts.Step);
+            return await WaitForReplyAsync<T>(eventName, timeout);
         }
 
         private async Task<bool> TrySendAsync(string sendActivity, object activityInput)
@@ -178,37 +182,60 @@ public static class OrderFulfillmentSaga
         }
 
         /// <summary>
-        /// Sends the compensating commands, waits for both replies, and ends the order in
+        /// Sends the compensating commands, waits for all their replies, and ends the order in
         /// <paramref name="finalStatus"/>. If a compensation can't be sent or doesn't reply in
         /// time, the order ends Failed with the alertable CompensationFailed log instead. The saga
-        /// never retries a compensation in a loop; the runbook in docs/architecture.md section 13
+        /// never retries a compensation in a loop; the runbook in docs/architecture.md section 10
         /// covers what to do.
         /// </summary>
-        private async Task<FulfillmentOutcome> CompensateAsync(bool refund, bool release, string finalStatus, string reason)
+        private async Task<FulfillmentOutcome> CompensateAsync(Compensation compensations, string finalStatus, string reason)
         {
             Progress("Compensating");
 
-            // Both commands go out first, then both replies are awaited together, so the two
+            // Every command goes out first, then the replies are awaited together, so their
             // timeouts run concurrently. A reply that arrives before its wait starts is buffered
             // by Durable Functions and still received.
-            var refundSent = refund && await TrySendAsync(FulfillmentActivities.SendRefundPayment, OrderId);
-            var releaseSent = release && await TrySendAsync(FulfillmentActivities.SendReleaseInventory, OrderId);
-            var refundWait = refundSent ? WaitForReplyAsync<RefundResult>(SagaEvents.RefundResult, _input.Timeouts.Compensation) : null;
-            var releaseWait = releaseSent ? WaitForReplyAsync<ReleaseResult>(SagaEvents.ReleaseResult, _input.Timeouts.Compensation) : null;
-            var refunded = !refund || (refundWait is not null && await refundWait is not null);
-            var released = !release || (releaseWait is not null && await releaseWait is not null);
+            var steps = new (Compensation Kind, string Command, string Activity, string Event)[]
+            {
+                (Compensation.Refund, "RefundPayment", FulfillmentActivities.SendRefundPayment, SagaEvents.RefundResult),
+                (Compensation.Release, "ReleaseInventory", FulfillmentActivities.SendReleaseInventory, SagaEvents.ReleaseResult),
+                (Compensation.CancelShipment, "CancelShipment", FulfillmentActivities.SendCancelShipment, SagaEvents.CancelResult),
+            }.Where(step => compensations.HasFlag(step.Kind)).ToList();
 
-            if (refunded && released)
+            var sent = new List<(string Command, string Event)>();
+            var incomplete = new List<string>();
+            foreach (var step in steps)
+            {
+                if (await TrySendAsync(step.Activity, OrderId))
+                {
+                    sent.Add((step.Command, step.Event));
+                }
+                else
+                {
+                    incomplete.Add(step.Command);
+                }
+            }
+
+            var waits = sent.Select(step => (step.Command, Reply: WaitForReplyAsync<object>(step.Event, _input.Timeouts.Compensation))).ToList();
+            foreach (var (command, reply) in waits)
+            {
+                if (await reply is null)
+                {
+                    incomplete.Add(command);
+                }
+            }
+
+            if (incomplete.Count == 0)
             {
                 return await FinishAsync(finalStatus, reason);
             }
 
-            var incomplete = string.Join(" and ", new[] { refunded ? null : "RefundPayment", released ? null : "ReleaseInventory" }.OfType<string>());
+            incomplete = steps.Select(step => step.Command).Where(incomplete.Contains).ToList();
             _log.LogError(
                 SagaLogEvents.CompensationFailed,
-                "CompensationFailed: order {OrderId} could not be compensated ({Incomplete} was not sent or got no reply in time). It is left Failed and may still hold stock or a charge. Original reason: {Reason}",
+                "CompensationFailed: order {OrderId} could not be compensated ({Incomplete} was not sent or got no reply in time). It is left Failed and may still hold stock, a charge or a shipment. Original reason: {Reason}",
                 OrderId,
-                incomplete,
+                string.Join(" and ", incomplete),
                 reason);
             var outcome = await FinishAsync(Failed, $"Compensation did not complete. {reason}");
             return outcome with { CompensationFailed = true };
@@ -244,5 +271,15 @@ public static class OrderFulfillmentSaga
 }
 
 public sealed record SagaProgress(string Step);
+
+/// <summary>The compensating commands a failed step needs.</summary>
+[Flags]
+public enum Compensation
+{
+    Refund = 1,
+    Release = 2,
+    CancelShipment = 4,
+    All = Refund | Release | CancelShipment,
+}
 
 public sealed record OrderStatusChange(Guid OrderId, string Status, string? Reason);

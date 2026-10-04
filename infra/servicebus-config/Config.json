@@ -8,6 +8,7 @@
             "Name": "payment-queue",
             "Properties": {
               "MaxDeliveryCount": 5,
+              "DeadLetteringOnMessageExpiration": true,
               "DefaultMessageTimeToLive": "PT55M",
               "LockDuration": "PT1M"
             }
@@ -16,6 +17,7 @@
             "Name": "inventory-queue",
             "Properties": {
               "MaxDeliveryCount": 5,
+              "DeadLetteringOnMessageExpiration": true,
               "DefaultMessageTimeToLive": "PT55M",
               "LockDuration": "PT1M"
             }
@@ -24,6 +26,7 @@
             "Name": "shipping-queue",
             "Properties": {
               "MaxDeliveryCount": 5,
+              "DeadLetteringOnMessageExpiration": true,
               "DefaultMessageTimeToLive": "PT55M",
               "LockDuration": "PT1M"
             }

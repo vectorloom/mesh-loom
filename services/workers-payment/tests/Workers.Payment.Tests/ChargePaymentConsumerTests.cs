@@ -76,6 +76,25 @@ public class ChargePaymentConsumerTests
         Assert.Empty(DeadLettered(host));
     }
 
+    [Theory]
+    [InlineData(ChargeStatus.Voided)]
+    [InlineData(ChargeStatus.Refunded)]
+    public async Task CompensatedOrder_IsADeclineReply_AlreadyCompensated(ChargeStatus status)
+    {
+        // A stale ChargePayment reaching an order the saga already compensated: the gateway answers
+        // with the refund's Voided tombstone (or the refunded charge) instead of charging (Milestone 4b).
+        await using var host = await WorkerTestHost.StartAsync();
+        var command = NewCommand();
+        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charge(command, status));
+
+        await host.DeliverAsync(command);
+
+        var reply = Assert.Single(host.Harness.Sent.Select<PaymentDeclined>().ToList());
+        Assert.Equal(FulfillmentReplies.AlreadyCompensated, reply.Context.Message.Reason);
+        Assert.Empty(host.Harness.Sent.Select<PaymentCharged>().ToList());
+        Assert.Empty(Faults(host));
+    }
+
     [Fact]
     public async Task SameMessageDeliveredTwice_UsesSameIdempotencyKey_AndRepliesIdentically()
     {

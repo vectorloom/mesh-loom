@@ -34,33 +34,20 @@ public sealed class PaymentGatewayClient(HttpClient http)
     }
 
     /// <summary>
-    /// GET /v1/charges?orderId= -- every charge recorded for the order with its current status;
-    /// empty when it was never charged. Refunds find their charges this way and never re-POST a
-    /// charge, which would charge an order that was never charged.
+    /// POST /v1/charges/by-order/{orderId}/refund (Milestone 4b) -- compensation keyed by OrderId in
+    /// one call: refunds every approved charge of the order, or records a Voided tombstone when it
+    /// was never charged, so a stale charge request can't charge it later. Idempotent; never
+    /// re-POSTs a charge to discover one.
     /// </summary>
-    public async Task<IReadOnlyList<ChargeResult>> ListChargesAsync(Guid orderId, CancellationToken cancellationToken)
+    public async Task<OrderRefundResult> RefundByOrderAsync(Guid orderId, string idempotencyKey, CancellationToken cancellationToken)
     {
-        using var response = await http.GetAsync($"v1/charges?orderId={orderId}", cancellationToken);
-        DownstreamResponse.ThrowIfFailed(response, "FakePaymentGateway GET /v1/charges?orderId=");
-
-        return await response.Content.ReadFromJsonAsync<List<ChargeResult>>(cancellationToken)
-            ?? throw new NonTransientDownstreamException("FakePaymentGateway returned an empty charge list.", response.StatusCode);
-    }
-
-    /// <summary>POST /v1/charges/{id}/refund (full amount). Idempotent by the Idempotency-Key
-    /// header. A 404 (unknown charge) is non-transient.</summary>
-    public async Task<RefundResult> RefundAsync(Guid chargeId, string idempotencyKey, CancellationToken cancellationToken)
-    {
-        using var message = new HttpRequestMessage(HttpMethod.Post, $"v1/charges/{chargeId}/refund")
-        {
-            Content = JsonContent.Create(new RefundRequest()),
-        };
+        using var message = new HttpRequestMessage(HttpMethod.Post, $"v1/charges/by-order/{orderId}/refund");
         message.Headers.Add(IdempotencyKeyHeader, idempotencyKey);
 
         using var response = await http.SendAsync(message, cancellationToken);
-        DownstreamResponse.ThrowIfFailed(response, "FakePaymentGateway POST /v1/charges/{id}/refund");
+        DownstreamResponse.ThrowIfFailed(response, "FakePaymentGateway POST /v1/charges/by-order/{orderId}/refund");
 
-        return await response.Content.ReadFromJsonAsync<RefundResult>(cancellationToken)
+        return await response.Content.ReadFromJsonAsync<OrderRefundResult>(cancellationToken)
             ?? throw new NonTransientDownstreamException("FakePaymentGateway returned an empty refund result.", response.StatusCode);
     }
 }

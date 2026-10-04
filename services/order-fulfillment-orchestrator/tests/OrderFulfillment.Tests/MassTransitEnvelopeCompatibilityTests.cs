@@ -75,7 +75,7 @@ public sealed class MassTransitEnvelopeCompatibilityTests(ServiceBusEmulatorFixt
         {
             await using var sendClient = new ServiceBusClient(fixture.ConnectionString);
             await using var sender = new ServiceBusCommandSender(sendClient, TimeProvider.System);
-            await sender.SendAsync(ChargePayment.QueueName, command, orderId, CancellationToken.None);
+            await sender.SendAsync(ChargePayment.QueueName, command, orderId, timeToLive: null, CancellationToken.None);
 
             var context = await consumed.Task.WaitAsync(Timeout);
             Assert.Equal(command, context.Message);

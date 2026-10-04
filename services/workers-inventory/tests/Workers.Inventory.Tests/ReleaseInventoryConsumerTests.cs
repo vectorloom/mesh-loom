@@ -8,38 +8,26 @@ using Workers.Inventory.Consumers;
 namespace Workers.Inventory.Tests;
 
 /// <summary>
-/// ReleaseInventoryConsumer, the saga's inventory compensation (Milestone 4): keyed by OrderId
-/// through GET /v1/reservations?orderId=, never by re-POSTing a reservation, and a successful
-/// no-op when there's nothing to release.
+/// ReleaseInventoryConsumer, the saga's inventory compensation: one call keyed by OrderId
+/// (POST /v1/reservations/by-order/{orderId}/release, Milestone 4b), never a re-POSTed
+/// reservation, and a successful reply whether stock came back or a tombstone was recorded.
 /// </summary>
 public class ReleaseInventoryConsumerTests
 {
     [Fact]
-    public async Task HeldReservation_IsLookedUpByOrderId_Released_AndRepliedWithStockReturned()
+    public async Task HeldReservation_IsReleasedByOrder_AndRepliedWithStockReturned()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
         var reservationId = Guid.NewGuid();
-        host.InventoryApi.Respond = (request, _, _) => Task.FromResult(request.Method == HttpMethod.Get
-            ? Reservation(command.OrderId, reservationId, ReservationOutcome.Reserved)
-            : Reservation(command.OrderId, reservationId, ReservationOutcome.Released));
+        host.InventoryApi.Respond = (_, _, _) => Task.FromResult(Reservation(command.OrderId, reservationId, ReservationOutcome.Released));
 
         await host.DeliverAsync(command);
 
-        Assert.Collection(
-            host.InventoryApi.Requests,
-            lookup =>
-            {
-                Assert.Equal(HttpMethod.Get, lookup.Method);
-                Assert.Equal("/v1/reservations", lookup.Path);
-                Assert.Equal(WorkerTestSettings.ApiKey, lookup.ApiKey);
-            },
-            release =>
-            {
-                Assert.Equal(HttpMethod.Post, release.Method);
-                Assert.Equal($"/v1/reservations/{reservationId}/release", release.Path);
-                Assert.Equal(WorkerTestSettings.ApiKey, release.ApiKey);
-            });
+        var release = Assert.Single(host.InventoryApi.Requests);
+        Assert.Equal(HttpMethod.Post, release.Method);
+        Assert.Equal($"/v1/reservations/by-order/{command.OrderId}/release", release.Path);
+        Assert.Equal(WorkerTestSettings.ApiKey, release.ApiKey);
 
         var reply = Assert.Single(host.Harness.Sent.Select<InventoryReleased>().ToList());
         Assert.Equal("/fulfillment-replies", reply.Context.DestinationAddress!.AbsolutePath);
@@ -48,36 +36,48 @@ public class ReleaseInventoryConsumerTests
     }
 
     [Fact]
-    public async Task OrderWithoutAReservation_IsASuccessfulNoOp_AndNeverPostsAReservation()
+    public async Task OrderWithoutAReservation_GetsATombstone_AndASuccessfulReply()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
-        host.InventoryApi.Respond = (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        host.InventoryApi.Respond = (_, _, _) => Task.FromResult(Reservation(command.OrderId, Guid.NewGuid(), ReservationOutcome.AlreadyCancelled));
 
         await host.DeliverAsync(command);
 
-        var lookup = Assert.Single(host.InventoryApi.Requests);
-        Assert.Equal(HttpMethod.Get, lookup.Method);
+        Assert.Single(host.InventoryApi.Requests);
+        Assert.DoesNotContain(host.InventoryApi.Requests, r => r.Path == "/v1/reservations");
         var reply = Assert.Single(host.Harness.Sent.Select<InventoryReleased>().ToList());
         Assert.Equal(new InventoryReleased(command.OrderId, command.CommandId, null, StockReturned: false), reply.Context.Message);
         Assert.Empty(DeadLettered(host));
     }
 
-    [Theory]
-    [InlineData(ReservationOutcome.Released, true)]
-    [InlineData(ReservationOutcome.InsufficientStock, false)]
-    public async Task ReservationThatHoldsNothing_IsNotReleasedAgain(ReservationOutcome outcome, bool stockReturned)
+    [Fact]
+    public async Task ReservationThatWasShortOfStock_IsANoOpReply()
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
         var reservationId = Guid.NewGuid();
-        host.InventoryApi.Respond = (_, _, _) => Task.FromResult(Reservation(command.OrderId, reservationId, outcome));
+        host.InventoryApi.Respond = (_, _, _) => Task.FromResult(Reservation(command.OrderId, reservationId, ReservationOutcome.InsufficientStock));
 
         await host.DeliverAsync(command);
 
-        Assert.Single(host.InventoryApi.Requests);
         var reply = Assert.Single(host.Harness.Sent.Select<InventoryReleased>().ToList());
-        Assert.Equal(new InventoryReleased(command.OrderId, command.CommandId, reservationId, stockReturned), reply.Context.Message);
+        Assert.Equal(new InventoryReleased(command.OrderId, command.CommandId, reservationId, StockReturned: false), reply.Context.Message);
+    }
+
+    [Fact]
+    public async Task Conflict409_IsRetried_ThenSucceeds()
+    {
+        await using var host = await WorkerTestHost.StartAsync();
+        var command = NewCommand();
+        host.InventoryApi.Respond = (_, call, _) => Task.FromResult(call == 1
+            ? new HttpResponseMessage(HttpStatusCode.Conflict)
+            : Reservation(command.OrderId, Guid.NewGuid(), ReservationOutcome.Released));
+
+        await host.DeliverAsync(command);
+
+        Assert.Equal(2, host.InventoryApi.Requests.Count);
+        Assert.Single(host.Harness.Sent.Select<InventoryReleased>().ToList());
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public class ReleaseInventoryConsumerTests
     {
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
-        host.InventoryApi.Respond = (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        host.InventoryApi.Respond = (_, _, _) => Task.FromResult(Reservation(command.OrderId, Guid.NewGuid(), ReservationOutcome.AlreadyCancelled));
 
         await host.DeliverAsync(command);
 

@@ -68,6 +68,7 @@ public sealed class WorkerTestHost : IAsyncDisposable
         {
             x.SetTestTimeouts(testTimeout: TimeSpan.FromSeconds(20), testInactivityTimeout: TimeSpan.FromSeconds(1.5));
             x.AddConsumer<ArrangeShipmentConsumer, ArrangeShipmentConsumerDefinition>();
+            x.AddConsumer<CancelShipmentConsumer, CancelShipmentConsumerDefinition>();
         });
 
         var host = new WorkerTestHost(services.BuildServiceProvider(validateScopes: true), shippingApi, carrier, logs);
@@ -77,16 +78,24 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
     /// <summary>Sends to shipping-queue the way the saga does (CorrelationId = OrderId) and waits
     /// until the bus has gone quiet (all retries, redeliveries and replies done).</summary>
-    public async Task DeliverAsync(Integration.EventBus.Commands.ArrangeShipment command)
+    public async Task DeliverAsync<T>(T command)
+        where T : class, Integration.EventBus.IIntegrationCommand
     {
         await SendAsync(command);
         await Harness.InactivityTask;
     }
 
-    public async Task SendAsync(Integration.EventBus.Commands.ArrangeShipment command)
+    public async Task SendAsync<T>(T command)
+        where T : class, Integration.EventBus.IIntegrationCommand
     {
+        var orderId = command switch
+        {
+            Integration.EventBus.Commands.ArrangeShipment arrange => arrange.OrderId,
+            Integration.EventBus.Commands.CancelShipment cancel => cancel.OrderId,
+            _ => throw new ArgumentException($"Unexpected command {command.GetType().Name}."),
+        };
         var endpoint = await Harness.Bus.GetSendEndpoint(new Uri("queue:shipping-queue"));
-        await endpoint.Send(command, send => send.CorrelationId = command.OrderId);
+        await endpoint.Send(command, send => send.CorrelationId = orderId);
     }
 
     public async ValueTask DisposeAsync()

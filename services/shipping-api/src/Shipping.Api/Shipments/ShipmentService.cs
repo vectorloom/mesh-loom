@@ -8,7 +8,8 @@ namespace Shipping.Api.Shipments;
 public class ShipmentService(ShippingDbContext db)
 {
     /// <summary>Idempotent, keyed by OrderId — calling this twice for the same order returns
-    /// the original shipment instead of creating a duplicate.</summary>
+    /// the original shipment instead of creating a duplicate. For an order the saga already
+    /// compensated, that is the Cancelled record (or tombstone), and nothing is created.</summary>
     public async Task<ShipmentResponse> CreateAsync(CreateShipmentRequest request, CancellationToken cancellationToken = default)
     {
         var existing = await db.Shipments.SingleOrDefaultAsync(s => s.OrderId == request.OrderId, cancellationToken);
@@ -43,6 +44,64 @@ public class ShipmentService(ShippingDbContext db)
         }
 
         return shipment.ToResponse();
+    }
+
+    /// <summary>
+    /// The saga's shipping compensation, keyed by OrderId (Milestone 4b). An existing shipment is
+    /// marked Cancelled; an order with no shipment gets a Cancelled tombstone, so a create that
+    /// arrives later (a stuck, redelivered or resubmitted ArrangeShipment) returns the tombstone
+    /// instead of creating a shipment for a compensated order. Idempotent. Racing a create for the
+    /// same order, the unique index on OrderId picks one winner: if the tombstone loses, this
+    /// re-reads and cancels the shipment that won; if the create loses, CreateAsync re-reads and
+    /// returns the tombstone.
+    /// </summary>
+    public async Task<CancelShipmentResponse?> CancelByOrderAsync(Guid orderId, CancellationToken cancellationToken = default)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            db.ChangeTracker.Clear();
+            var existing = await db.Shipments.SingleOrDefaultAsync(s => s.OrderId == orderId, cancellationToken);
+            if (existing is not null)
+            {
+                if (existing.Cancel(DateTimeOffset.UtcNow))
+                {
+                    try
+                    {
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+                    catch (DbUpdateConcurrencyException)
+                    {
+                        continue; // the carrier details were recorded concurrently: re-read
+                    }
+                }
+
+                return new CancelShipmentResponse(existing.ToResponse(), ShipmentExisted: !existing.IsTombstone);
+            }
+
+            var tombstone = Shipment.Tombstone(orderId, DateTimeOffset.UtcNow);
+            db.Shipments.Add(tombstone);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return new CancelShipmentResponse(tombstone.ToResponse(), ShipmentExisted: false);
+            }
+            catch (DbUpdateException)
+            {
+                // A create for this order won the unique index: loop, re-read and cancel it.
+                if (!await OrderHasShipmentAsync(orderId, cancellationToken))
+                {
+                    throw;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<bool> OrderHasShipmentAsync(Guid orderId, CancellationToken cancellationToken)
+    {
+        db.ChangeTracker.Clear();
+        return await db.Shipments.AnyAsync(s => s.OrderId == orderId, cancellationToken);
     }
 
     /// <summary>

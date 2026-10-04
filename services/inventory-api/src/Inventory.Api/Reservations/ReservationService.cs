@@ -96,6 +96,67 @@ public class ReservationService(InventoryDbContext db)
         return reservation is null ? null : ToResult(reservation);
     }
 
+    /// <summary>
+    /// The saga's inventory compensation, keyed by OrderId (Milestone 4b). A held reservation is
+    /// released (stock back); an already released or short one is a no-op; and when the order has
+    /// no reservation at all, a Cancelled tombstone is recorded, so a reservation request that
+    /// arrives later (stuck, redelivered, or resubmitted from a dead-letter queue) is refused
+    /// instead of holding stock for a dead order.
+    /// <para>
+    /// Racing a reservation for the same order, the unique index on OrderId picks one winner.
+    /// If the tombstone loses, this re-reads and releases the reservation that won; if the
+    /// reservation loses, ReserveAsync re-reads and replays the tombstone. Either way the order
+    /// ends with nothing reserved.
+    /// </para>
+    /// </summary>
+    public async Task<ReleaseOutcome> ReleaseByOrderAsync(Guid orderId, CancellationToken cancellationToken = default)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            db.ChangeTracker.Clear();
+            var existing = await db.StockReservations
+                .AsNoTracking()
+                .SingleOrDefaultAsync(r => r.OrderId == orderId, cancellationToken);
+
+            if (existing is not null)
+            {
+                var outcome = await ReleaseAsync(existing.Id, cancellationToken);
+                if (outcome is ReleaseOutcome.Conflict)
+                {
+                    continue;
+                }
+
+                return outcome;
+            }
+
+            var tombstone = new StockReservation
+            {
+                Id = Guid.NewGuid(),
+                OrderId = orderId,
+                CreatedAt = DateTimeOffset.UtcNow,
+                ReleasedAt = DateTimeOffset.UtcNow,
+                Status = ReservationStatus.Cancelled,
+            };
+            db.StockReservations.Add(tombstone);
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return new ReleaseOutcome.Success(ToResult(tombstone));
+            }
+            catch (DbUpdateException)
+            {
+                // A reservation for this order won the unique index: loop, re-read and release it.
+                if (!await OrderAlreadyReservedAsync(orderId, cancellationToken))
+                {
+                    throw;
+                }
+            }
+        }
+
+        return new ReleaseOutcome.Conflict();
+    }
+
     public async Task<ReleaseOutcome> ReleaseAsync(Guid reservationId, CancellationToken cancellationToken = default)
     {
         var reservation = await db.StockReservations
@@ -109,7 +170,7 @@ public class ReservationService(InventoryDbContext db)
 
         if (reservation.Status != ReservationStatus.Reserved)
         {
-            // Already released (or never actually held stock) — releasing again is a no-op.
+            // Already released, cancelled, or never actually held stock — releasing again is a no-op.
             return new ReleaseOutcome.Success(ToResult(reservation));
         }
 
@@ -143,11 +204,18 @@ public class ReservationService(InventoryDbContext db)
 
     /// <summary>Replays a previously-persisted reservation's outcome verbatim — including a
     /// prior failure — so a retried call never reports a different result than the first
-    /// call actually produced.</summary>
-    private static ReserveOutcome ToReserveOutcome(StockReservation reservation) =>
-        reservation.Status == ReservationStatus.InsufficientStock
-            ? new ReserveOutcome.InsufficientStock(ToResult(reservation))
-            : new ReserveOutcome.Success(ToResult(reservation));
+    /// call actually produced. A released or cancelled (tombstoned) reservation replays as
+    /// AlreadyCancelled: the order was compensated, and a late request must not reserve again.</summary>
+    private static ReserveOutcome ToReserveOutcome(StockReservation reservation) => reservation.Status switch
+    {
+        ReservationStatus.InsufficientStock => new ReserveOutcome.InsufficientStock(ToResult(reservation)),
+        ReservationStatus.Released or ReservationStatus.Cancelled => new ReserveOutcome.AlreadyCancelled(ToResult(reservation) with
+        {
+            Outcome = ReservationOutcome.AlreadyCancelled,
+            Message = "The order was already compensated; nothing was reserved.",
+        }),
+        _ => new ReserveOutcome.Success(ToResult(reservation)),
+    };
 
     private async Task<bool> OrderAlreadyReservedAsync(Guid orderId, CancellationToken cancellationToken)
     {
@@ -161,6 +229,7 @@ public class ReservationService(InventoryDbContext db)
         {
             ReservationStatus.Reserved => ReservationOutcome.Reserved,
             ReservationStatus.Released => ReservationOutcome.Released,
+            ReservationStatus.Cancelled => ReservationOutcome.AlreadyCancelled,
             _ => ReservationOutcome.InsufficientStock,
         };
 
@@ -168,6 +237,7 @@ public class ReservationService(InventoryDbContext db)
         {
             ReservationStatus.Reserved => "Stock reserved.",
             ReservationStatus.Released => "Reservation released.",
+            ReservationStatus.Cancelled => "Cancelled before anything was reserved (compensation tombstone).",
             _ => "Insufficient stock for one or more lines.",
         };
 

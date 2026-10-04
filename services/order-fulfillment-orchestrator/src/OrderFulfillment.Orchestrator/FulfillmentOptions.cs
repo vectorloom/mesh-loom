@@ -21,5 +21,14 @@ public sealed class FulfillmentOptions
     /// <see cref="StepTimeout"/>.</summary>
     public TimeSpan CompensationTimeout { get; set; } = TimeSpan.FromMinutes(10);
 
-    public SagaTimeouts ToTimeouts() => new(StepTimeout, CompensationTimeout);
+    /// <summary>Optional per-step overrides of <see cref="StepTimeout"/> (Milestone 4b), for
+    /// example a short payment timeout to demonstrate a stale ChargePayment end to end. Each
+    /// step's timeout is also its forward command's message time-to-live.</summary>
+    public TimeSpan? InventoryTimeout { get; set; }
+
+    public TimeSpan? PaymentTimeout { get; set; }
+
+    public TimeSpan? ShipmentTimeout { get; set; }
+
+    public SagaTimeouts ToTimeouts() => new(StepTimeout, CompensationTimeout, InventoryTimeout, PaymentTimeout, ShipmentTimeout);
 }
