@@ -21,7 +21,7 @@ public static class OrderStatusText
         ["Shipped"] = ("Your order has shipped.", 3, false, false),
         ["Completed"] = ("Your order is complete.", 4, true, false),
         ["Failed"] = ("We couldn't complete your order.", 0, true, true),
-        ["Compensated"] = ("We couldn't complete your order, so we reversed any charge and released the stock we were holding.", 0, true, true),
+        ["Compensated"] = ("We couldn't complete your order and reversed any charge and stock hold.", 0, true, true),
     };
 
     public static string Text(string status) =>

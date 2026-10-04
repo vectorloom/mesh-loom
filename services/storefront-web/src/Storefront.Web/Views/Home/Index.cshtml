@@ -1,8 +1,63 @@
-﻿@{
-    ViewData["Title"] = "Home Page";
+@{
+    ViewData["Title"] = "Products";
 }
 
-<div class="text-center">
-    <h1 class="display-4">Welcome</h1>
-    <p>Learn about <a href="https://learn.microsoft.com/aspnet/core">building Web apps with ASP.NET Core</a>.</p>
+<div id="product-list" v-cloak>
+    <div class="d-flex flex-wrap align-items-center justify-content-between mb-3 gap-2">
+        <h1 class="h3 mb-0">Products</h1>
+        <div class="d-flex align-items-center gap-2">
+            <label for="category" class="form-label mb-0 small text-muted">Category</label>
+            <select id="category" class="form-select form-select-sm" v-model="category" v-on:change="load(1)">
+                <option value="">All categories</option>
+                <option v-for="c in categories" v-bind:key="c" v-bind:value="c">{{ c }}</option>
+            </select>
+        </div>
+    </div>
+
+    <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
+    <div v-if="notice" class="alert alert-success py-2" role="status">
+        {{ notice }} <a href="/cart" class="alert-link">View cart</a>
+    </div>
+
+    <div v-if="loading" class="text-muted">Loading products...</div>
+    <div v-else-if="products.length === 0 && !error" class="text-muted">No products in this category.</div>
+
+    <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-3">
+        <div class="col" v-for="p in products" v-bind:key="p.id">
+            <div class="card h-100 product-card">
+                <div class="card-body d-flex flex-column">
+                    <div class="small text-muted">{{ p.category }} &middot; {{ p.subcategory }}</div>
+                    <h2 class="h6 card-title mt-1">{{ p.name }}</h2>
+                    <p class="card-text small flex-grow-1">{{ p.description }}</p>
+                    <div class="d-flex align-items-center justify-content-between">
+                        <span class="fw-semibold">{{ money(p.price) }}</span>
+                        <span v-if="!p.inStock" class="badge text-bg-secondary">Out of stock</span>
+                        <div v-else class="input-group input-group-sm w-auto">
+                            <input type="number" min="1" max="10" class="form-control" style="width: 4.5rem"
+                                   v-model.number="quantities[p.id]" v-bind:aria-label="'Quantity of ' + p.name" />
+                            <button class="btn btn-primary" type="button" v-bind:disabled="adding === p.id" v-on:click="add(p)">
+                                Add to cart
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <nav v-if="totalPages > 1" class="mt-4" aria-label="Product pages">
+        <ul class="pagination justify-content-center">
+            <li class="page-item" v-bind:class="{ disabled: page <= 1 }">
+                <button class="page-link" type="button" v-on:click="load(page - 1)">Previous</button>
+            </li>
+            <li class="page-item disabled"><span class="page-link">Page {{ page }} of {{ totalPages }}</span></li>
+            <li class="page-item" v-bind:class="{ disabled: page >= totalPages }">
+                <button class="page-link" type="button" v-on:click="load(page + 1)">Next</button>
+            </li>
+        </ul>
+    </nav>
 </div>
+
+@section Scripts {
+    <script src="~/js/product-list.js" asp-append-version="true"></script>
+}

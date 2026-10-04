@@ -1,0 +1,53 @@
+@model OrderPageModel
+@{
+    ViewData["Title"] = "Your order";
+}
+
+<div id="order-status" v-cloak
+     data-order-id="@Model.OrderId"
+     data-product-names="@System.Text.Json.JsonSerializer.Serialize(Model.ProductNames)">
+    <h1 class="h3 mb-1">Your order</h1>
+    <p class="text-muted small">Order {{ orderId }}</p>
+
+    <div v-if="error" class="alert alert-warning" role="alert">{{ error }}</div>
+
+    <div v-if="order">
+        <div class="alert" role="status" aria-live="polite"
+             v-bind:class="order.isProblem ? 'alert-danger' : (order.isTerminal ? 'alert-success' : 'alert-info')">
+            <div class="fw-semibold">{{ order.statusText }}</div>
+            <div v-if="order.statusReason">{{ order.statusReason }}</div>
+            <div v-if="order.trackingNumber" class="mt-1">Tracking number: <strong>{{ order.trackingNumber }}</strong></div>
+            <div v-if="!order.isTerminal" class="small mt-1 text-muted">This page updates on its own.</div>
+        </div>
+
+        <div v-if="!order.isProblem" class="d-flex order-progress my-4" role="progressbar"
+             v-bind:aria-valuenow="order.step" aria-valuemin="0" v-bind:aria-valuemax="steps.length - 1"
+             v-bind:aria-valuetext="order.statusText">
+            <div v-for="(label, index) in steps" v-bind:key="label" class="step"
+                 v-bind:class="{ done: index < order.step || (order.isTerminal && index === order.step), current: index === order.step && !order.isTerminal }">
+                <div class="dot"></div>
+                {{ label }}
+            </div>
+        </div>
+
+        <table class="table table-sm">
+            <thead><tr><th>Item</th><th class="text-end">Quantity</th><th class="text-end">Price</th><th class="text-end">Total</th></tr></thead>
+            <tbody>
+                <tr v-for="line in order.lines" v-bind:key="line.productId">
+                    <td>{{ productNames[line.productId] || 'Item' }}</td>
+                    <td class="text-end">{{ line.quantity }}</td>
+                    <td class="text-end">{{ money(line.unitPrice) }}</td>
+                    <td class="text-end">{{ money(line.lineTotal) }}</td>
+                </tr>
+            </tbody>
+            <tfoot><tr><th colspan="3" class="text-end">Total</th><th class="text-end">{{ money(order.total) }}</th></tr></tfoot>
+        </table>
+    </div>
+    <div v-else-if="!error" class="text-muted">Loading your order...</div>
+
+    <a href="/orders">All my orders</a>
+</div>
+
+@section Scripts {
+    <script src="~/js/order-status.js" asp-append-version="true"></script>
+}

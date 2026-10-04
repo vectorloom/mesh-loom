@@ -1,0 +1,72 @@
+@{
+    ViewData["Title"] = "Checkout";
+}
+
+<div id="checkout" v-cloak>
+    <h1 class="h3 mb-3">Checkout</h1>
+
+    <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
+    <div v-if="loading" class="text-muted">Loading...</div>
+
+    <div v-else-if="cart && cart.lines.length === 0" class="text-muted">
+        Your cart is empty. <a href="/">Browse products</a>
+    </div>
+
+    <div v-else-if="cart" class="row g-4">
+        <div class="col-lg-7">
+            <form novalidate v-on:submit.prevent="placeOrder">
+                <h2 class="h5">Shipping</h2>
+                <div class="mb-3">
+                    <label for="recipientName" class="form-label">Recipient name</label>
+                    <input id="recipientName" class="form-control" maxlength="200" autocomplete="name"
+                           v-model="shipping.recipientName" v-bind:class="{ 'is-invalid': fieldError('shipping.recipientName') }" />
+                    <div class="invalid-feedback">{{ fieldError('shipping.recipientName') }}</div>
+                </div>
+                <div class="mb-3">
+                    <label for="address" class="form-label">Address</label>
+                    <textarea id="address" class="form-control" rows="3" maxlength="500" autocomplete="street-address"
+                              v-model="shipping.address" v-bind:class="{ 'is-invalid': fieldError('shipping.address') }"></textarea>
+                    <div class="invalid-feedback">{{ fieldError('shipping.address') }}</div>
+                </div>
+
+                <h2 class="h5 mt-4">Payment</h2>
+                @* Fake test tokens from a fixed list. There is never a card-number field. *@
+                <p class="small text-muted">This sample store takes no real payments. Pick a test payment method.</p>
+                <div class="mb-3">
+                    <div class="form-check" v-for="option in paymentMethods" v-bind:key="option.token">
+                        <input class="form-check-input" type="radio" name="paymentMethod" v-bind:id="option.token"
+                               v-bind:value="option.token" v-model="paymentMethodToken"
+                               v-bind:class="{ 'is-invalid': fieldError('paymentMethodToken') }" />
+                        <label class="form-check-label" v-bind:for="option.token">{{ option.label }}</label>
+                    </div>
+                    <div class="invalid-feedback d-block" v-if="fieldError('paymentMethodToken')">{{ fieldError('paymentMethodToken') }}</div>
+                </div>
+
+                <button type="submit" class="btn btn-primary" v-bind:disabled="placing">
+                    {{ placing ? 'Placing your order...' : 'Place order' }}
+                </button>
+            </form>
+        </div>
+
+        <div class="col-lg-5">
+            <div class="card">
+                <div class="card-body">
+                    <h2 class="h6">Order summary</h2>
+                    <ul class="list-unstyled small mb-2">
+                        <li v-for="line in cart.lines" v-bind:key="line.productId" class="d-flex justify-content-between">
+                            <span>{{ line.quantity }} x {{ line.name }}</span><span>{{ money(line.lineTotal) }}</span>
+                        </li>
+                    </ul>
+                    <div class="d-flex justify-content-between fw-semibold border-top pt-2">
+                        <span>Total</span><span>{{ money(cart.total) }}</span>
+                    </div>
+                    <p class="small text-muted mt-2 mb-0">Prices are confirmed when you place the order.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/checkout.js" asp-append-version="true"></script>
+}
