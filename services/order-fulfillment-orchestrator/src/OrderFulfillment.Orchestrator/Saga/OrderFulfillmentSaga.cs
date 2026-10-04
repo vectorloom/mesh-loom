@@ -1,6 +1,7 @@
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.DurableTask;
 using Microsoft.Extensions.Logging;
+using Orders.Contracts;
 
 namespace OrderFulfillment.Orchestrator.Saga;
 
@@ -67,7 +68,7 @@ public static class OrderFulfillmentSaga
             {
                 // Only an OrderPlaced from before Milestone 3a can lack these. Nothing was reserved.
                 // (The payment method is checked by Workers.Payment, which fetches it just in time.)
-                return await FinishAsync(Failed, "Order is missing shipping details.");
+                return await FinishAsync(Failed, "Order is missing shipping details.", OrderStatusReasonCodes.ProcessingError);
             }
 
             // 1. Reserve inventory.
@@ -78,12 +79,12 @@ public static class OrderFulfillmentSaga
                 // The reservation may still happen after the timeout, so release whatever the
                 // order holds; with nothing reserved, the release leaves a tombstone that refuses
                 // the late reservation. Pending can only go to Failed, not Compensated.
-                return await CompensateAsync(Compensation.Release, Failed, "Timed out waiting for the inventory reservation.");
+                return await CompensateAsync(Compensation.Release, Failed, "Timed out waiting for the inventory reservation.", OrderStatusReasonCodes.TimedOut);
             }
 
             if (!inventory.Reserved)
             {
-                return await FinishAsync(Failed, inventory.Reason ?? "Inventory could not be reserved.");
+                return await FinishAsync(Failed, inventory.Reason ?? "Inventory could not be reserved.", OrderStatusReasonCodes.InsufficientStock);
             }
 
             await SetStatusAsync("InventoryReserved", reason: null);
@@ -95,12 +96,12 @@ public static class OrderFulfillmentSaga
             {
                 // A late charge is possible, so refund as well: with nothing charged yet, the
                 // refund leaves a Voided tombstone that refuses the late charge (Milestone 4b).
-                return await CompensateAsync(Compensation.Refund | Compensation.Release, Compensated, "Timed out waiting for the payment.");
+                return await CompensateAsync(Compensation.Refund | Compensation.Release, Compensated, "Timed out waiting for the payment.", OrderStatusReasonCodes.TimedOut);
             }
 
             if (!payment.Charged)
             {
-                return await CompensateAsync(Compensation.Release, Compensated, payment.Reason ?? "Payment declined.");
+                return await CompensateAsync(Compensation.Release, Compensated, payment.Reason ?? "Payment declined.", OrderStatusReasonCodes.PaymentDeclined);
             }
 
             await SetStatusAsync("PaymentCharged", reason: null);
@@ -112,20 +113,20 @@ public static class OrderFulfillmentSaga
             {
                 // The shipment may still be created or booked late: cancel it too (a tombstone at
                 // Shipping.Api, and at the carrier, if nothing exists yet).
-                return await CompensateAsync(Compensation.All, Compensated, "Timed out waiting for the shipment.");
+                return await CompensateAsync(Compensation.All, Compensated, "Timed out waiting for the shipment.", OrderStatusReasonCodes.TimedOut);
             }
 
             if (!shipment.Arranged)
             {
-                return await CompensateAsync(Compensation.All, Compensated, shipment.Reason ?? "The shipment could not be arranged.");
+                return await CompensateAsync(Compensation.All, Compensated, shipment.Reason ?? "The shipment could not be arranged.", OrderStatusReasonCodes.ShippingUnavailable);
             }
 
-            await SetStatusAsync("Shipped", $"Tracking number {shipment.TrackingNumber}.");
+            await SetStatusAsync("Shipped", $"Tracking number {shipment.TrackingNumber}.", trackingNumber: shipment.TrackingNumber);
 
             // 4. Complete. A real system would complete on a delivery confirmation from the
             // carrier (another external event, with a much longer timeout); here it immediately
             // follows Shipped.
-            return await FinishAsync(Completed, reason: null, shipment.TrackingNumber);
+            return await FinishAsync(Completed, reason: null, reasonCode: null, shipment.TrackingNumber);
         }
 
         /// <summary>
@@ -189,7 +190,7 @@ public static class OrderFulfillmentSaga
         /// never retries a compensation in a loop; the runbook in docs/architecture.md section 10
         /// covers what to do.
         /// </summary>
-        private async Task<FulfillmentOutcome> CompensateAsync(Compensation compensations, string finalStatus, string reason)
+        private async Task<FulfillmentOutcome> CompensateAsync(Compensation compensations, string finalStatus, string reason, string reasonCode)
         {
             Progress("Compensating");
 
@@ -228,7 +229,7 @@ public static class OrderFulfillmentSaga
 
             if (incomplete.Count == 0)
             {
-                return await FinishAsync(finalStatus, reason);
+                return await FinishAsync(finalStatus, reason, reasonCode);
             }
 
             incomplete = steps.Select(step => step.Command).Where(incomplete.Contains).ToList();
@@ -238,26 +239,29 @@ public static class OrderFulfillmentSaga
                 OrderId,
                 string.Join(" and ", incomplete),
                 reason);
-            var outcome = await FinishAsync(Failed, $"Compensation did not complete. {reason}");
+            var outcome = await FinishAsync(Failed, $"Compensation did not complete. {reason}", OrderStatusReasonCodes.ProcessingError);
             return outcome with { CompensationFailed = true };
         }
 
-        private async Task<FulfillmentOutcome> FinishAsync(string status, string? reason, string? trackingNumber = null)
+        /// <param name="reasonCode">Why a Failed or Compensated order ended so, as an
+        /// <see cref="OrderStatusReasonCodes"/> code: Orders.Api turns it into the customer-safe
+        /// text, while <paramref name="reason"/> (internal detail) is only logged.</param>
+        private async Task<FulfillmentOutcome> FinishAsync(string status, string? reason, string? reasonCode, string? trackingNumber = null)
         {
-            await SetStatusAsync(status, reason);
+            await SetStatusAsync(status, reason, reasonCode);
             Progress(status);
             _log.LogInformation(SagaLogEvents.SagaFinished, "SagaFinished: order {OrderId} ended {Status}. Reason: {Reason}", OrderId, status, reason);
             return new FulfillmentOutcome(status, reason, trackingNumber);
         }
 
-        private async Task SetStatusAsync(string status, string? reason)
+        private async Task SetStatusAsync(string status, string? reason, string? reasonCode = null, string? trackingNumber = null)
         {
             bool applied;
             try
             {
                 applied = await context.CallActivityAsync<bool>(
                     FulfillmentActivities.UpdateOrderStatus,
-                    new OrderStatusChange(OrderId, status, reason),
+                    new OrderStatusChange(OrderId, status, reason, trackingNumber, reasonCode),
                     ActivityRetry);
             }
             catch (TaskFailedException ex)
@@ -301,4 +305,7 @@ public enum Compensation
     All = Refund | Release | CancelShipment,
 }
 
-public sealed record OrderStatusChange(Guid OrderId, string Status, string? Reason);
+/// <param name="TrackingNumber">Milestone 5: sent with Shipped only.</param>
+/// <param name="StatusReasonCode">Milestone 5: an Orders.Contracts OrderStatusReasonCodes code with
+/// a Failed or Compensated status. Optional, so history recorded before it still deserializes.</param>
+public sealed record OrderStatusChange(Guid OrderId, string Status, string? Reason, string? TrackingNumber = null, string? StatusReasonCode = null);

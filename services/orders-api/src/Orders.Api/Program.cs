@@ -88,17 +88,21 @@ builder.Services.AddHostedService<EventGridOutboxDispatcher>();
 builder.Services.Configure<PartnerAuthOptions>(builder.Configuration.GetSection(PartnerAuthOptions.SectionName));
 builder.Services.AddSingleton<PartnerTokenService>();
 
-var partnerAuthOptions = builder.Configuration.GetSection(PartnerAuthOptions.SectionName).Get<PartnerAuthOptions>()
-    ?? throw new InvalidOperationException("PartnerAuth configuration section is missing.");
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
+// Configured from the built container's PartnerAuthOptions rather than builder.Configuration, so
+// WebApplicationFactory's test overrides (which apply only at Build()) reach it: since Milestone 5
+// the signing key and client secrets come only from user-secrets or infra/.env, and the tests
+// supply their own.
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<Microsoft.Extensions.Options.IOptions<PartnerAuthOptions>>((options, partnerAuth) =>
     {
+        var partner = partnerAuth.Value;
         options.TokenValidationParameters = new TokenValidationParameters
         {
-            ValidIssuer = partnerAuthOptions.Issuer,
-            ValidAudience = partnerAuthOptions.Audience,
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(partnerAuthOptions.SigningKey)),
+            ValidIssuer = partner.Issuer,
+            ValidAudience = partner.Audience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(partner.SigningKey ?? string.Empty)),
             ValidateIssuer = true,
             ValidateAudience = true,
             ValidateLifetime = true,
@@ -163,6 +167,10 @@ if (string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("OrdersDb"))
         "ConnectionStrings:OrdersDb is not configured. For a local run: dotnet user-secrets set \"ConnectionStrings:OrdersDb\" \"<connection string>\" --project services/orders-api/src/Orders.Api. " +
         "In docker-compose it comes from infra/.env (see infra/.env.example).");
 }
+
+// Milestone 5: the partner token signing key and every client secret are secrets too, so nothing
+// is committed and there are no defaults (README, "Required secrets").
+PartnerAuthOptions.ThrowIfNotConfigured(app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<PartnerAuthOptions>>().Value);
 
 app.UseExceptionHandler(exceptionHandlerApp =>
 {

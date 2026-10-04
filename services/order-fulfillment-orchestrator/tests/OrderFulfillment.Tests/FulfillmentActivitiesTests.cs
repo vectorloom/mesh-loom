@@ -56,6 +56,30 @@ public sealed class FulfillmentActivitiesTests
             sent => AssertSent<CancelShipment>(sent, "shipping-queue", orderId, null));
     }
 
+    /// <summary>Milestone 5: the tracking number and the reason code reach Orders.Api's body.</summary>
+    [Fact]
+    public async Task UpdateOrderStatus_SendsTheTrackingNumberAndReasonCode()
+    {
+        var handler = new MeshLoom.Testing.Workers.StubApiHandler();
+        var activities = new FulfillmentActivities(
+            _sender,
+            new OrdersApiClient(new HttpClient(handler) { BaseAddress = new Uri("http://orders-api/") }),
+            NullLogger<FulfillmentActivities>.Instance);
+        var orderId = Guid.NewGuid();
+
+        Assert.True(await activities.UpdateOrderStatusAsync(new OrderStatusChange(orderId, "Shipped", "Tracking number FSC1.", "FSC1"), CancellationToken.None));
+        Assert.True(await activities.UpdateOrderStatusAsync(new OrderStatusChange(orderId, "Compensated", "Declined: limit", StatusReasonCode: "PaymentDeclined"), CancellationToken.None));
+
+        Assert.Collection(
+            handler.Requests,
+            shipped =>
+            {
+                Assert.Equal($"/v1/internal/orders/{orderId}/status", shipped.Path);
+                Assert.Contains("\"trackingNumber\":\"FSC1\"", shipped.Body);
+            },
+            compensated => Assert.Contains("\"statusReasonCode\":\"PaymentDeclined\"", compensated.Body));
+    }
+
     private static void AssertSent<T>((string Queue, IIntegrationCommand Command, Guid CorrelationId, TimeSpan? Ttl) sent, string queue, Guid orderId, TimeSpan? ttl)
         where T : IIntegrationCommand
     {

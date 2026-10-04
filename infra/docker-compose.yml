@@ -290,6 +290,12 @@ services:
       EventGrid__Endpoint: "http://eventgridemulator:6500"
       EventGrid__TopicName: "order-events"
       EventGrid__AccessKey: "local-dev-key"
+      # Partner OAuth (client credentials), Milestone 5: the token signing key and each client's
+      # secret come from infra/.env only, never appsettings.json. partner-storefront is the B2B
+      # partner client (and the E2E tests'); storefront-web is the first-party Storefront BFF.
+      PartnerAuth__SigningKey: ${ORDERS_PARTNER_SIGNING_KEY:?ORDERS_PARTNER_SIGNING_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
+      PartnerAuth__Clients__partner-storefront: ${PARTNER_CLIENT_SECRET:?PARTNER_CLIENT_SECRET is not set - copy infra/.env.example to infra/.env and fill it in}
+      PartnerAuth__Clients__storefront-web: ${STOREFRONT_CLIENT_SECRET:?STOREFRONT_CLIENT_SECRET is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5106:8080"
     healthcheck:

@@ -58,6 +58,18 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
     /// infra/.env and is never committed).</summary>
     public const string InternalApiKey = "orders-api-tests-internal-key";
 
+    /// <summary>The partner client and the Storefront's client (Milestone 5). Their secrets and the
+    /// token signing key are generated per test run: since Milestone 5 nothing is committed.</summary>
+    public const string PartnerClientId = "partner-storefront";
+
+    public const string StorefrontClientId = "storefront-web";
+
+    public static readonly string PartnerClientSecret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+
+    public static readonly string StorefrontClientSecret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+
+    private static readonly string SigningKey = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+
     private IContainer _eventGridContainer = null!;
     private string _eventGridConfigPath = null!;
 
@@ -99,6 +111,9 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
                 ["EventGrid:TopicName"] = OrderEventsTopic,
                 ["EventGrid:AccessKey"] = "test-key",
                 ["InternalAuth:ApiKey"] = InternalApiKey,
+                ["PartnerAuth:SigningKey"] = SigningKey,
+                [$"PartnerAuth:Clients:{PartnerClientId}"] = PartnerClientSecret,
+                [$"PartnerAuth:Clients:{StorefrontClientId}"] = StorefrontClientSecret,
                 ["Serilog:MinimumLevel:Override:MassTransit"] = "Debug",
             });
         });
@@ -114,9 +129,11 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
     }
 
     /// <summary>An HttpClient carrying a client-credentials bearer token for the
-    /// "partner-storefront" client configured in appsettings.json -- the /v1/orders route group
-    /// is protected by the "PartnerApi" authorization policy.</summary>
-    public async Task<HttpClient> CreateAuthorizedClientAsync()
+    /// <see cref="PartnerClientId"/> client -- the /v1/orders route group is protected by the
+    /// "PartnerApi" authorization policy.</summary>
+    public Task<HttpClient> CreateAuthorizedClientAsync() => CreateAuthorizedClientAsync(PartnerClientId, PartnerClientSecret);
+
+    public async Task<HttpClient> CreateAuthorizedClientAsync(string clientId, string clientSecret)
     {
         var client = CreateClient();
 
@@ -124,8 +141,8 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
             new Dictionary<string, string>
             {
                 ["grant_type"] = "client_credentials",
-                ["client_id"] = "partner-storefront",
-                ["client_secret"] = "local-dev-secret-1",
+                ["client_id"] = clientId,
+                ["client_secret"] = clientSecret,
             }));
         tokenResponse.EnsureSuccessStatusCode();
 

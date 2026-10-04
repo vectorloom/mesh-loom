@@ -3,6 +3,7 @@ using MeshLoom.Testing.Workers;
 using Microsoft.Extensions.Logging;
 using OrderFulfillment.Orchestrator;
 using OrderFulfillment.Orchestrator.Saga;
+using Orders.Contracts;
 
 namespace OrderFulfillment.Tests;
 
@@ -378,6 +379,84 @@ public sealed class OrderFulfillmentSagaTests
         Assert.DoesNotContain(token, serialized);
         Assert.DoesNotContain(token[..^4], serialized);
     }
+
+    /// <summary>Milestone 5: the Shipped update carries the tracking number for Orders.Api to
+    /// persist; no other update does.</summary>
+    [Fact]
+    public async Task TheShippedStatusUpdate_CarriesTheTrackingNumber_AndNoReasonCode()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        ReplyShipmentArranged(context, "FSC777");
+
+        await OrderFulfillmentSaga.Run(context);
+
+        var changes = StatusChanges(context);
+        Assert.Equal("FSC777", Assert.Single(changes, c => c.Status == "Shipped").TrackingNumber);
+        Assert.All(changes.Where(c => c.Status != "Shipped"), c => Assert.Null(c.TrackingNumber));
+        Assert.All(changes, c => Assert.Null(c.StatusReasonCode));
+    }
+
+    /// <summary>Milestone 5: every Failed or Compensated ending names its reason as a code, which
+    /// Orders.Api turns into customer-safe text; the internal reason stays in Reason.</summary>
+    [Theory]
+    [InlineData("insufficient-stock", "Failed", OrderStatusReasonCodes.InsufficientStock)]
+    [InlineData("inventory-timeout", "Failed", OrderStatusReasonCodes.TimedOut)]
+    [InlineData("decline", "Compensated", OrderStatusReasonCodes.PaymentDeclined)]
+    [InlineData("payment-timeout", "Compensated", OrderStatusReasonCodes.TimedOut)]
+    [InlineData("shipment-failure", "Compensated", OrderStatusReasonCodes.ShippingUnavailable)]
+    [InlineData("shipment-timeout", "Compensated", OrderStatusReasonCodes.TimedOut)]
+    [InlineData("compensation-failed", "Failed", OrderStatusReasonCodes.ProcessingError)]
+    [InlineData("no-shipping-details", "Failed", OrderStatusReasonCodes.ProcessingError)]
+    public async Task EveryFailedOrCompensatedEnding_SendsItsReasonCode(string path, string finalStatus, string expectedCode)
+    {
+        var context = path == "no-shipping-details" ? Context(Input() with { ShippingAddress = null }) : Context();
+        switch (path)
+        {
+            case "insufficient-stock":
+                context.Reply(SagaEvents.InventoryResult, new InventoryResult(Guid.NewGuid(), false, null, "Insufficient stock."));
+                break;
+            case "inventory-timeout":
+                ReplyCompensations(context);
+                break;
+            case "decline":
+                ReplyInventoryReserved(context);
+                context.Reply(SagaEvents.PaymentResult, new PaymentResult(Guid.NewGuid(), false, null, "Declined."));
+                ReplyCompensations(context);
+                break;
+            case "payment-timeout":
+                ReplyInventoryReserved(context);
+                ReplyCompensations(context);
+                break;
+            case "shipment-failure":
+                ReplyInventoryReserved(context);
+                ReplyPaymentCharged(context);
+                context.Reply(SagaEvents.ShipmentResult, new ShipmentResult(Guid.NewGuid(), false, null, null, null, "Rejected."));
+                ReplyCompensations(context);
+                break;
+            case "shipment-timeout":
+                ReplyInventoryReserved(context);
+                ReplyPaymentCharged(context);
+                ReplyCompensations(context);
+                break;
+            case "compensation-failed":
+                ReplyInventoryReserved(context);
+                context.Reply(SagaEvents.PaymentResult, new PaymentResult(Guid.NewGuid(), false, null, "Declined."));
+                // No ReleaseResult: the release times out.
+                break;
+        }
+
+        await OrderFulfillmentSaga.Run(context);
+
+        var last = StatusChanges(context)[^1];
+        Assert.Equal(finalStatus, last.Status);
+        Assert.Equal(expectedCode, last.StatusReasonCode);
+        Assert.Contains(last.StatusReasonCode, OrderStatusReasonCodes.All);
+    }
+
+    private static List<OrderStatusChange> StatusChanges(FakeOrchestrationContext context) =>
+        context.ActivityCalls.Where(call => call.Name == FulfillmentActivities.UpdateOrderStatus).Select(call => (OrderStatusChange)call.Input!).ToList();
 
     private static FulfillmentInput Input() => new(
         Guid.Parse("7d1c4b52-0d8f-4f31-9a8e-1e6b2f0c9a01"),

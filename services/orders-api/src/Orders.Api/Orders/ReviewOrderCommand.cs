@@ -76,7 +76,7 @@ public class ReviewOrderCommandHandler(
             throw new InvalidOrderStatusTransitionException(order.Id, order.Status, next);
         }
 
-        order.TransitionTo(next);
+        order.TransitionTo(next, command.Decision == ReviewDecision.Reject ? OrderStatusReasonCodes.ReviewRejected : null);
 
         if (command.Decision == ReviewDecision.Approve)
         {

@@ -31,7 +31,12 @@ public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbCont
             order.Property(o => o.PaymentMethodToken).HasMaxLength(64);
             order.Property(o => o.RecipientName).HasMaxLength(200);
             order.Property(o => o.ShippingAddress).HasMaxLength(500);
+            // Milestone 5: nullable, set as the order ships or ends Failed/Compensated.
+            order.Property(o => o.TrackingNumber).HasMaxLength(64);
+            order.Property(o => o.StatusReasonCode).HasMaxLength(64);
             order.Property(o => o.RowVersion).IsRowVersion();
+            // The fraud check's "first order?" lookup and GET /v1/orders?customerId= (newest first).
+            order.HasIndex(o => new { o.CustomerId, o.CreatedAt });
             order.HasMany(o => o.Lines)
                 .WithOne()
                 .HasForeignKey(l => l.OrderId)

@@ -8,8 +8,9 @@ namespace OrderFulfillment.Tests.EndToEnd;
 
 /// <summary>
 /// Clients for the compose stack's published ports (overridable with MESHLOOM_E2E_* variables).
-/// The internal API key comes from MESHLOOM_E2E_INTERNAL_API_KEY or, failing that, the gitignored
-/// infra/.env compose itself reads. Nothing here is committed.
+/// The internal API key and the partner client's secret come from MESHLOOM_E2E_INTERNAL_API_KEY /
+/// MESHLOOM_E2E_PARTNER_CLIENT_SECRET or, failing that, the gitignored infra/.env compose itself
+/// reads (<see cref="E2ESecrets"/>). Nothing here is committed.
 /// </summary>
 public sealed class ComposeStack : IDisposable
 {
@@ -24,7 +25,7 @@ public sealed class ComposeStack : IDisposable
 
     public ComposeStack()
     {
-        var key = Environment.GetEnvironmentVariable("MESHLOOM_E2E_INTERNAL_API_KEY") ?? InternalKeyFromDotEnv();
+        var key = E2ESecrets.Get("INTERNAL_API_KEY");
         _inventory.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, key);
         _gateway.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, key);
     }
@@ -35,7 +36,7 @@ public sealed class ComposeStack : IDisposable
         {
             ["grant_type"] = "client_credentials",
             ["client_id"] = "partner-storefront",
-            ["client_secret"] = "local-dev-secret-1",
+            ["client_secret"] = E2ESecrets.Get("PARTNER_CLIENT_SECRET"),
         }));
         response.EnsureSuccessStatusCode();
         var token = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("access_token").GetString();
@@ -65,6 +66,10 @@ public sealed class ComposeStack : IDisposable
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("orderId").GetGuid();
     }
+
+    /// <summary>GET /v1/orders/{id}: the whole OrderResponse.</summary>
+    public async Task<JsonElement> OrderAsync(Guid orderId) =>
+        await _orders.GetFromJsonAsync<JsonElement>($"/v1/orders/{orderId}");
 
     public async Task<string> StatusAsync(Guid orderId) =>
         (await _orders.GetFromJsonAsync<JsonElement>($"/v1/orders/{orderId}")).GetProperty("status").GetString()!;
@@ -120,16 +125,6 @@ public sealed class ComposeStack : IDisposable
 
     private static Uri Url(string service, string fallback) =>
         new(Environment.GetEnvironmentVariable($"MESHLOOM_E2E_{service}_URL") ?? fallback);
-
-    private static string InternalKeyFromDotEnv()
-    {
-        var dotEnv = Path.Combine(RepoRoot.Path, "infra", ".env");
-        var line = File.Exists(dotEnv)
-            ? File.ReadLines(dotEnv).FirstOrDefault(l => l.StartsWith("INTERNAL_API_KEY=", StringComparison.Ordinal))
-            : null;
-        return line?["INTERNAL_API_KEY=".Length..].Trim()
-            ?? throw new InvalidOperationException("Set MESHLOOM_E2E_INTERNAL_API_KEY, or fill in INTERNAL_API_KEY in infra/.env.");
-    }
 }
 
 public sealed record Product(Guid Id, decimal Price, int Stock);

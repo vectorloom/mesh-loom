@@ -23,7 +23,19 @@ public class UpdateOrderStatusCommandValidator : AbstractValidator<UpdateOrderSt
             .WithMessage($"Status must be one of: {string.Join(", ", Enum.GetNames<OrderStatus>())}.");
 
         RuleFor(c => c.Request.Reason).MaximumLength(ReasonMaxLength);
+
+        // Milestone 5: a tracking number belongs to the Shipped update only.
+        RuleFor(c => c.Request.TrackingNumber)
+            .MaximumLength(TrackingNumberMaxLength)
+            .Must((command, trackingNumber) => trackingNumber is null || string.Equals(command.Request.Status, nameof(OrderStatus.Shipped), StringComparison.OrdinalIgnoreCase))
+            .WithMessage("TrackingNumber is accepted only with Status Shipped.");
+
+        RuleFor(c => c.Request.StatusReasonCode)
+            .Must(code => code is null || OrderStatusReasonCodes.All.Contains(code))
+            .WithMessage($"StatusReasonCode must be one of: {string.Join(", ", OrderStatusReasonCodes.All)}.");
     }
+
+    public const int TrackingNumberMaxLength = 64;
 
     public static bool TryParseStatus(string? value, out OrderStatus status)
     {
@@ -57,12 +69,18 @@ public class UpdateOrderStatusCommandHandler(OrdersDbContext db, ILogger<UpdateO
         UpdateOrderStatusCommandValidator.TryParseStatus(command.Request.Status, out var next);
         var previous = order.Status;
 
-        if (order.TransitionTo(next))
+        var changed = order.TransitionTo(next, command.Request.StatusReasonCode);
+        if (command.Request.TrackingNumber is { } trackingNumber && order.RecordTrackingNumber(trackingNumber))
+        {
+            changed = true;
+        }
+
+        if (changed)
         {
             await db.SaveChangesAsync(cancellationToken);
             logger.LogInformation(
-                "Order {OrderId} moved from {PreviousStatus} to {Status}. Reason: {Reason}",
-                order.Id, previous, next, command.Request.Reason);
+                "Order {OrderId} moved from {PreviousStatus} to {Status}. Reason: {Reason} ({StatusReasonCode}). Tracking number: {TrackingNumber}",
+                order.Id, previous, next, command.Request.Reason, order.StatusReasonCode, order.TrackingNumber);
         }
         else
         {

@@ -77,7 +77,7 @@ public sealed class FulfillmentActivities(
 
     [Function(UpdateOrderStatus)]
     public Task<bool> UpdateOrderStatusAsync([ActivityTrigger] OrderStatusChange change, CancellationToken cancellationToken) =>
-        ordersApi.UpdateStatusAsync(change.OrderId, change.Status, change.Reason, cancellationToken);
+        ordersApi.UpdateStatusAsync(change, cancellationToken);
 
     private async Task SendAsync<T>(string queueName, T command, Guid orderId, TimeSpan? timeToLive, CancellationToken cancellationToken)
         where T : Integration.EventBus.IIntegrationCommand

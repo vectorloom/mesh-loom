@@ -54,6 +54,15 @@ public class Order
     /// <summary>Null for orders placed before Milestone 3a added it.</summary>
     public string? ShippingAddress { get; set; }
 
+    /// <summary>Milestone 5: the carrier's tracking number, recorded as the order ships
+    /// (<see cref="RecordTrackingNumber"/>). Null before then, and for orders shipped earlier.</summary>
+    public string? TrackingNumber { get; private set; }
+
+    /// <summary>Milestone 5: why the order ended Failed or Compensated, as one of
+    /// Orders.Contracts' OrderStatusReasonCodes (never free text); the Api layer turns it into
+    /// customer-safe text. Set with each status change (<see cref="TransitionTo"/>).</summary>
+    public string? StatusReasonCode { get; private set; }
+
     public List<OrderLineItem> Lines { get; set; } = [];
 
     /// <summary>
@@ -84,6 +93,51 @@ public class Order
         }
 
         _status = next;
+        return true;
+    }
+
+    /// <summary>
+    /// Moves the order to <paramref name="next"/> as <see cref="TransitionTo(OrderStatus)"/> does,
+    /// and records <paramref name="reasonCode"/> as the order's status reason. A real change
+    /// replaces the reason (null clears it); a same-status repeat only fills in a missing one, so a
+    /// redelivered update can't erase it.
+    /// </summary>
+    /// <returns>True if anything changed.</returns>
+    public bool TransitionTo(OrderStatus next, string? reasonCode)
+    {
+        if (TransitionTo(next))
+        {
+            StatusReasonCode = reasonCode;
+            return true;
+        }
+
+        if (reasonCode is not null && StatusReasonCode is null)
+        {
+            StatusReasonCode = reasonCode;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Records the carrier's tracking number. Only a shipped (or completed) order has one; a
+    /// different number replaces the old one, as a re-booking would.
+    /// </summary>
+    /// <returns>True if it changed.</returns>
+    public bool RecordTrackingNumber(string trackingNumber)
+    {
+        if (Status is not (OrderStatus.Shipped or OrderStatus.Completed))
+        {
+            throw new InvalidOperationException($"Order {Id} is {Status}; only a shipped order has a tracking number.");
+        }
+
+        if (TrackingNumber == trackingNumber)
+        {
+            return false;
+        }
+
+        TrackingNumber = trackingNumber;
         return true;
     }
 

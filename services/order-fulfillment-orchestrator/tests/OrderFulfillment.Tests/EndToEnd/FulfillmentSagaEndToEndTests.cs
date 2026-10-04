@@ -59,6 +59,9 @@ public sealed class FulfillmentSagaEndToEndTests : IDisposable
         var charges = await _stack.ChargesAsync(orderId);
         Assert.Contains(charges, c => c.GetProperty("status").GetInt32() == DeclinedCharge);
         Assert.DoesNotContain(charges, c => c.GetProperty("status").GetInt32() == ApprovedCharge);
+
+        // Milestone 5: the order explains itself in customer-safe words, not the gateway's.
+        Assert.Equal("Your payment was declined.", (await _stack.OrderAsync(orderId)).GetProperty("statusReason").GetString());
     }
 
     [E2EFact]
@@ -84,7 +87,11 @@ public sealed class FulfillmentSagaEndToEndTests : IDisposable
         Assert.Equal(product.Price * 2, charge.GetProperty("amount").GetDecimal());
 
         var shipment = await _stack.ShipmentAsync(orderId);
-        Assert.StartsWith("FSC", shipment.GetProperty("trackingNumber").GetString());
+        var trackingNumber = shipment.GetProperty("trackingNumber").GetString();
+        Assert.StartsWith("FSC", trackingNumber);
+
+        // Milestone 5: the saga recorded it on the order too, for the Storefront.
+        Assert.Equal(trackingNumber, (await _stack.OrderAsync(orderId)).GetProperty("trackingNumber").GetString());
     }
 
     public void Dispose() => _stack.Dispose();

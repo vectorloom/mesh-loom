@@ -34,6 +34,20 @@ public static class OrderEndpoints
         .Produces<OrderResponse>()
         .ProducesProblem(StatusCodes.Status404NotFound);
 
+        // Milestone 5, for the Storefront's "my orders" page. Like GET /v1/orders/{id}, any partner
+        // token may read any customer's orders: an open gap (docs/architecture.md section 12).
+        group.MapGet("/orders", async (
+            string? customerId,
+            ISender mediator,
+            CancellationToken cancellationToken,
+            int skip = 0,
+            int take = 20) =>
+            Results.Ok(await mediator.Send(new ListCustomerOrdersQuery(customerId ?? string.Empty, skip, take), cancellationToken)))
+        .WithName("ListCustomerOrders")
+        .WithSummary("One customer's orders, newest first (paged; customerId required, take 1-50).")
+        .Produces<OrderListResponse>()
+        .ProducesValidationProblem();
+
         return group;
     }
 

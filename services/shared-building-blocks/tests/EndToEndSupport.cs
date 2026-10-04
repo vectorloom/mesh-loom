@@ -128,6 +128,31 @@ public sealed class E2ELockFixture : IDisposable
     public void Dispose() => _lock?.Dispose();
 }
 
+/// <summary>
+/// Secrets for the E2E tests: an explicit MESHLOOM_E2E_&lt;name&gt; variable wins, otherwise the
+/// value compose itself reads from the gitignored infra/.env. Nothing here is committed.
+/// </summary>
+public static class E2ESecrets
+{
+    public static string Get(string dotEnvKey)
+    {
+        var fromEnvironment = Environment.GetEnvironmentVariable($"MESHLOOM_E2E_{dotEnvKey}");
+        if (!string.IsNullOrWhiteSpace(fromEnvironment))
+        {
+            return fromEnvironment;
+        }
+
+        var dotEnv = System.IO.Path.Combine(RepoRoot.Path, "infra", ".env");
+        var line = File.Exists(dotEnv)
+            ? File.ReadLines(dotEnv).FirstOrDefault(l => l.StartsWith(dotEnvKey + "=", StringComparison.Ordinal))
+            : null;
+        var value = line?[(dotEnvKey.Length + 1)..].Trim();
+        return string.IsNullOrEmpty(value)
+            ? throw new InvalidOperationException($"Set MESHLOOM_E2E_{dotEnvKey}, or fill in {dotEnvKey} in infra/.env.")
+            : value;
+    }
+}
+
 /// <summary>The repository root: the nearest ancestor of the test binaries holding build-all.sh.</summary>
 public static class RepoRoot
 {

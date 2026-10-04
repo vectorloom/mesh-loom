@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -21,13 +22,12 @@ public class PartnerTokenService(IOptions<PartnerAuthOptions> options)
         expiresInSeconds = 0;
 
         var opts = options.Value;
-        if (!opts.Clients.TryGetValue(clientId, out var expectedSecret)
-            || !string.Equals(expectedSecret, clientSecret, StringComparison.Ordinal))
+        if (!opts.Clients.TryGetValue(clientId, out var expectedSecret) || !SecretsMatch(expectedSecret, clientSecret))
         {
             return false;
         }
 
-        var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(opts.SigningKey));
+        var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(opts.SigningKey!));
         var credentials = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256);
 
         Claim[] claims =
@@ -49,4 +49,11 @@ public class PartnerTokenService(IOptions<PartnerAuthOptions> options)
         expiresInSeconds = (int)TokenLifetime.TotalSeconds;
         return true;
     }
+
+    /// <summary>Hashed, then compared in constant time, so timing reveals neither the secret nor
+    /// its length (the same approach as the internal API key).</summary>
+    private static bool SecretsMatch(string expected, string actual) =>
+        CryptographicOperations.FixedTimeEquals(
+            SHA256.HashData(Encoding.UTF8.GetBytes(expected)),
+            SHA256.HashData(Encoding.UTF8.GetBytes(actual)));
 }
