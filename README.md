@@ -28,6 +28,10 @@ The compose stack exposes the following local development endpoints:
 - Analytics sink (an HTTP echo container standing in for Event Hubs): http://localhost:6501. Every event pushed to it shows up in `docker logs mesh-loom-analytics-sink`.
 - Azurite (the Durable Functions storage for the fulfillment saga): blobs, queues and tables on http://localhost:10000, 10001 and 10002, account `devstoreaccount1` with Azurite's well-known development key.
 
+### The Storefront (Milestone 5)
+
+Open http://localhost:5112, create an account, and shop. Payments use fake test tokens picked from a list (`pm_test_visa` and so on); FakePaymentGateway declines any order over 5000, and a new customer's first order over 1000 is held for review (approve it with `POST http://localhost:5106/v1/internal/orders/{id}/approve` and the internal key). The browser only ever talks to the Storefront; see [docs/architecture.md](docs/architecture.md) section 15.
+
 ### Enterprise Systems services (Milestone 1)
 
 Each has its own Swagger UI at `/swagger`; see [docs/architecture.md](docs/architecture.md) section 5 for the full endpoint list.
@@ -45,6 +49,7 @@ Each has its own Swagger UI at `/swagger`; see [docs/architecture.md](docs/archi
 | Workers.Shipping (Milestone 3d; `/health` and `/health/ready` only) | http://localhost:5109 |
 | Workers.Notification (Milestone 3e; `/health` and `/health/ready` only) | http://localhost:5110 |
 | OrderFulfillment.Orchestrator (Milestone 4; the Durable Functions saga: `/health`, `/health/ready` and the Durable status API) | http://localhost:5111 |
+| **Storefront** (Milestone 5; the customer web app: register, browse, cart, checkout, order status) | **http://localhost:5112** |
 
 Since Milestone 4 the Order Fulfillment saga owns every order's progress: it sends commands to the three workers' queues, waits for their replies, compensates on failure, and sets the order's status. Inspect a saga by its OrderId through the Durable status API (`/runtime/webhooks/durabletask/instances/<orderId>?showHistory=true`, which needs the host's system key; [docs/architecture.md](docs/architecture.md) sections 2c and 13 show how to read it). To demo a shipping failure, start FakeShippingCarrier with `SHIPPING_CARRIER_REJECT_ALL=true` (optional in `infra/.env`); `FULFILLMENT_STEP_TIMEOUT` and `FULFILLMENT_COMPENSATION_TIMEOUT` (default `00:10:00`) shorten the saga's reply timeouts. Finished sagas' history is purged hourly once older than `FULFILLMENT_HISTORY_RETENTION` (default 7 days). History recorded before Milestone 4b still contains payment tokens: let the purge remove it, or reset local state with `docker compose -f infra/docker-compose.yml down -v`.
 
@@ -79,6 +84,8 @@ MESHLOOM_E2E=1 ./build-all.sh       # also runs the end-to-end tests against the
 ```
 
 The end-to-end tests (category `E2E`) place real orders through the compose stack and check that the fulfillment saga completes a normal order and compensates a declined one. Since Milestone 4b they also prove a stale command can't act on a compensated order: those tests stop and start workers and recreate the orchestrator with short timeouts (restoring it afterwards), so run them against a stack nothing else is using. They read the internal key from `infra/.env` (or `MESHLOOM_E2E_INTERNAL_API_KEY`). See [docs/architecture.md](docs/architecture.md) section 10.
+
+Since Milestone 5 a second suite, `StorefrontEndToEndTests`, drives the Storefront (http://localhost:5112) like a browser: register, browse, buy (the order completes with a tracking number), an order over 5000 that is compensated, and a new customer's first order over 1000 held for review. It reads no secrets: it uses the stack only as a customer would.
 
 Only one E2E run drives the stack at a time: every E2E suite holds an exclusive lock on `tmp/e2e.lock`, and a second run waits up to `MESHLOOM_E2E_LOCK_TIMEOUT` (default 10 minutes) before failing with a message naming the file. `build-all.sh` runs each `dotnet test` with a hang timeout and a mini dump (`MESHLOOM_TEST_HANG_TIMEOUT`, default `10m`) and each solution's tests under an overall timeout (`MESHLOOM_TEST_SOLUTION_TIMEOUT`, default `20m`), writes results to `TestResults/`, and ends with a per-solution summary; its exit code is non-zero if anything failed. See [docs/architecture.md](docs/architecture.md) section 15.
 

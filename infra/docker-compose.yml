@@ -508,6 +508,41 @@ services:
       retries: 5
       start_period: 30s
 
+  # --- Experience layer (Milestone 5) ---
+  # The Storefront: ASP.NET Core MVC with Vue apps in its Razor pages, and a backend-for-frontend.
+  # The browser talks only to it; it calls Inventory.Api and Orders.Api server-side (Orders.Api with
+  # its own client-credentials client, storefront-web) and never holds the internal API key.
+  # Customer accounts (ASP.NET Core Identity) are in its own StorefrontIdentity database.
+  storefront-web:
+    build:
+      context: ..
+      dockerfile: services/storefront-web/Dockerfile
+    container_name: mesh-loom-storefront-web
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      orders-api:
+        condition: service_healthy
+      inventory-api:
+        condition: service_healthy
+      seq:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+      ConnectionStrings__StorefrontIdentity: "Server=sqlserver,1433;Database=StorefrontIdentity;User Id=storefront_svc;Password=${STOREFRONT_SVC_PASSWORD:?STOREFRONT_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
+      InventoryApi__BaseUrl: http://inventory-api:8080
+      OrdersApi__BaseUrl: http://orders-api:8080
+      OrdersApi__ClientSecret: ${STOREFRONT_CLIENT_SECRET:?STOREFRONT_CLIENT_SECRET is not set - copy infra/.env.example to infra/.env and fill it in}
+    ports:
+      - "5112:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
 volumes:
   sqlserver-data:
   seq-data:

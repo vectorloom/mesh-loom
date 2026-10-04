@@ -1,0 +1,237 @@
+using System.Net;
+using System.Net.Http.Json;
+using Storefront.Web.Api;
+using Storefront.Web.Tests.Support;
+
+namespace Storefront.Web.Tests;
+
+/// <summary>Checkout (server-side prices, the user as CustomerId, the payment allow-list, token
+/// hygiene) and the order pages' ownership check.</summary>
+public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFixture<StorefrontFactory>
+{
+    private static readonly ShippingForm Shipping = new("Ada Lovelace", "1 Analytical Engine Way, London");
+
+    [Fact]
+    public async Task Checkout_UsesInventorysPrices_TheUsersId_AndClearsTheCart()
+    {
+        var drill = factory.Inventory.Add("Drill", 80m);
+        using var browser = factory.Browser();
+        var email = await browser.RegisterAsync();
+        await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(drill.Id, 2));
+
+        // The price moved after it went into the cart, and the browser claims yet another one;
+        // only Inventory.Api's price at checkout counts.
+        factory.Inventory.SetPrice(drill.Id, 95m);
+        var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new
+        {
+            paymentMethodToken = "pm_test_visa",
+            shipping = Shipping,
+            customerId = "someone-else",
+            items = new[] { new { productId = drill.Id, quantity = 2, unitPrice = 0.01m } },
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<CheckoutResult>();
+        Assert.Equal($"/orders/{result!.OrderId}", response.Headers.Location?.ToString());
+
+        var placed = Assert.Single(factory.Orders.Placed, p => p.Items.Any(i => i.ProductId == drill.Id));
+        Assert.Equal(await factory.UserIdAsync(email), placed.CustomerId);
+        var line = Assert.Single(placed.Items);
+        Assert.Equal(95m, line.UnitPrice);
+        Assert.Equal(2, line.Quantity);
+        Assert.Equal("pm_test_visa", placed.PaymentMethodToken);
+        Assert.Equal(Shipping.RecipientName, placed.Shipping.RecipientName);
+
+        Assert.Empty((await browser.Http.GetFromJsonAsync<CartView>("/api/cart"))!.Lines);
+    }
+
+    [Theory]
+    [InlineData("4242424242424242")]
+    [InlineData("pm_live_visa")]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task Checkout_RejectsATokenOutsideTheAllowList_AndPlacesNothing(string? token)
+    {
+        var item = factory.Inventory.Add("Sander", 40m);
+        using var browser = factory.Browser();
+        await browser.RegisterAsync();
+        await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        var placedBefore = factory.Orders.Placed.Count;
+
+        var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest(token, Shipping));
+
+        await ProductsAndCartTests.AssertFieldErrorAsync(response, "paymentMethodToken");
+        Assert.Equal(placedBefore, factory.Orders.Placed.Count);
+        Assert.Single((await browser.Http.GetFromJsonAsync<CartView>("/api/cart"))!.Lines);
+    }
+
+    [Fact]
+    public async Task Checkout_ValidatesTheShippingForm_PerField()
+    {
+        var item = factory.Inventory.Add("Router", 60m);
+        using var browser = factory.Browser();
+        await browser.RegisterAsync();
+        await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+
+        var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_amex", new ShippingForm("  ", new string('x', 501))));
+
+        await ProductsAndCartTests.AssertFieldErrorAsync(response, "shipping.recipientName");
+        response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_amex", new ShippingForm("  ", new string('x', 501))));
+        await ProductsAndCartTests.AssertFieldErrorAsync(response, "shipping.address");
+    }
+
+    [Fact]
+    public async Task Checkout_NeverLogsTheTokenUnmasked()
+    {
+        var item = factory.Inventory.Add("Grinder", 70m);
+        using var browser = factory.Browser();
+        await browser.RegisterAsync();
+        await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+
+        var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_mastercard", Shipping));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        // A failing checkout logs too (downstream 503 after the retries are off for POST).
+        factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
+        try
+        {
+            await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_mastercard", Shipping))).StatusCode);
+        }
+        finally
+        {
+            factory.Orders.Override = null;
+        }
+
+        var logs = factory.Logs.Entries;
+        var masked = Checkout.TestPaymentTokens.Mask("pm_test_mastercard");
+        Assert.Equal("**************card", masked);
+        Assert.True(
+            logs.Any(e => e.Message.Contains("Placed order", StringComparison.Ordinal) && e.Message.Contains(masked, StringComparison.Ordinal)),
+            $"{logs.Count} entries; 'Placed' ones: " + string.Join(" | ", logs.Where(e => e.Message.Contains("Placed", StringComparison.Ordinal)).Select(e => e.Message)));
+        Assert.DoesNotContain(logs, e => $"{e.Message} {e.Exception} {e.Properties}".Contains("pm_test_mastercard", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs, e => $"{e.Message} {e.Exception} {e.Properties}".Contains("pm_test_master", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Checkout_DoesNotRetryThePost_WhichHasNoIdempotencyKey()
+    {
+        var item = factory.Inventory.Add("Jigsaw", 55m);
+        using var browser = factory.Browser();
+        await browser.RegisterAsync();
+        await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        var postsBefore = factory.Orders.OrderCalls.Count(r => r.Method == HttpMethod.Post);
+        factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
+        try
+        {
+            var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
+
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        }
+        finally
+        {
+            factory.Orders.Override = null;
+        }
+
+        Assert.Equal(postsBefore + 1, factory.Orders.OrderCalls.Count(r => r.Method == HttpMethod.Post));
+        Assert.Single((await browser.Http.GetFromJsonAsync<CartView>("/api/cart"))!.Lines); // kept for another try
+    }
+
+    [Fact]
+    public async Task Checkout_WithAnEmptyCart_Is422()
+    {
+        using var browser = factory.Browser();
+        await browser.RegisterAsync();
+
+        var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Checkout_WithAnItemInventoryNoLongerKnows_Is422_AndPlacesNothing()
+    {
+        var item = factory.Inventory.Add("Withdrawn", 5m);
+        using var browser = factory.Browser();
+        await browser.RegisterAsync();
+        await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        factory.Inventory.Products.TryRemove(item.Id, out _);
+        var placedBefore = factory.Orders.Placed.Count;
+
+        var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Equal(placedBefore, factory.Orders.Placed.Count);
+    }
+
+    [Fact]
+    public async Task Checkout_And_OrderPages_RequireSignIn()
+    {
+        using var browser = factory.Browser();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.Http.GetAsync($"/api/orders/{Guid.NewGuid()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.Http.GetAsync("/api/orders")).StatusCode);
+
+        var page = await browser.Http.GetAsync("/checkout");
+        Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
+        Assert.StartsWith("http://localhost/Account/Login", page.Headers.Location!.ToString());
+
+        // Browsing and the cart stay anonymous.
+        Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync("/")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync("/cart")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AnOrder_IsVisibleToItsCustomer_WithStatusTextReasonAndTracking()
+    {
+        using var browser = factory.Browser();
+        var customerId = await factory.UserIdAsync(await browser.RegisterAsync());
+        var shipped = factory.Orders.AddOrder(customerId, "Shipped", trackingNumber: "FSC123");
+        var compensated = factory.Orders.AddOrder(customerId, "Compensated", statusReason: "Your payment was declined.");
+
+        var shippedView = await browser.Http.GetFromJsonAsync<OrderView>($"/api/orders/{shipped.OrderId}");
+        var compensatedView = await browser.Http.GetFromJsonAsync<OrderView>($"/api/orders/{compensated.OrderId}");
+
+        Assert.Equal("FSC123", shippedView!.TrackingNumber);
+        Assert.Equal(3, shippedView.Step);
+        Assert.False(shippedView.IsTerminal);
+        Assert.True(compensatedView!.IsTerminal);
+        Assert.True(compensatedView.IsProblem);
+        Assert.Equal("Your payment was declined.", compensatedView.StatusReason);
+        Assert.Contains("reversed any charge and stock hold", compensatedView.StatusText);
+        Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync($"/orders/{shipped.OrderId}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AnotherCustomersOrder_IsNotFound_ExactlyLikeAMissingOne()
+    {
+        var someoneElses = factory.Orders.AddOrder("another-customer-id", "Completed", trackingNumber: "FSC999");
+        using var browser = factory.Browser();
+        await browser.RegisterAsync();
+
+        var theirs = await browser.Http.GetAsync($"/api/orders/{someoneElses.OrderId}");
+        var missing = await browser.Http.GetAsync($"/api/orders/{Guid.NewGuid()}");
+
+        Assert.Equal(HttpStatusCode.NotFound, theirs.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        var body = await theirs.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("FSC999", body);
+        Assert.DoesNotContain("another-customer-id", body);
+        Assert.Equal(HttpStatusCode.NotFound, (await browser.Http.GetAsync($"/orders/{someoneElses.OrderId}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task MyOrders_AsksForTheSignedInCustomersOrdersOnly()
+    {
+        using var browser = factory.Browser();
+        var customerId = await factory.UserIdAsync(await browser.RegisterAsync());
+        var mine = factory.Orders.AddOrder(customerId, "Completed");
+        factory.Orders.AddOrder("someone-else", "Completed");
+
+        var list = await browser.Http.GetFromJsonAsync<OrderListView>("/api/orders");
+
+        Assert.Equal(mine.OrderId, Assert.Single(list!.Items).OrderId);
+        Assert.Contains(factory.Orders.Requests, r => r.PathAndQuery == $"/v1/orders?customerId={customerId}&skip=0&take=10");
+    }
+}

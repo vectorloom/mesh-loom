@@ -14,10 +14,10 @@ using Storefront.Web.Identity;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Serilog to console and Seq like every service. writeToProviders keeps the
-// Microsoft.Extensions.Logging providers in the loop (the defaults are cleared, so nothing is
-// written twice), which is how the tests capture log output.
-builder.Logging.ClearProviders();
+// Serilog to console and Seq like every service. ReadFrom.Services also picks up any sink
+// registered in DI, which is how the tests capture log output; preserveStaticLogger gives each
+// host its own logger instead of the process-wide Log.Logger, so test hosts running side by side
+// don't write into each other's sinks.
 builder.Host.UseSerilog(
     (context, services, configuration) => configuration
         .ReadFrom.Configuration(context.Configuration)
@@ -26,7 +26,7 @@ builder.Host.UseSerilog(
         .Enrich.WithProperty("Service", "Storefront.Web")
         .WriteTo.Console()
         .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"),
-    writeToProviders: true);
+    preserveStaticLogger: true);
 
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<BffExceptionHandler>();
