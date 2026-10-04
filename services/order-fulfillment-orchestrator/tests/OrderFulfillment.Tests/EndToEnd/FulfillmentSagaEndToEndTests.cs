@@ -11,6 +11,7 @@ namespace OrderFulfillment.Tests.EndToEnd;
 /// would still upset the stock assertion; the stack is assumed to be quiet.
 /// </para>
 /// </summary>
+[Collection(EndToEndCollection.Name)]
 [Trait("Category", "E2E")]
 public sealed class FulfillmentSagaEndToEndTests : IDisposable
 {

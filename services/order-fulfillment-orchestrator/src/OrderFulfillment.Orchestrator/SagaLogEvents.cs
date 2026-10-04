@@ -34,6 +34,13 @@ public static class SagaLogEvents
     /// timeout for that step.</summary>
     public static readonly EventId CommandNotSent = new(4208, nameof(CommandNotSent));
 
+    /// <summary>
+    /// The status-update activity failed after all its retries (Milestone 4b): the orchestration
+    /// fails right after this and the order stays in its last status. Alertable; the runbook in
+    /// docs/architecture.md section 10 has the recovery steps.
+    /// </summary>
+    public static readonly EventId OrderStatusUpdateFailed = new(4209, nameof(OrderStatusUpdateFailed));
+
     /// <summary>The hourly purge of finished instances' history ran (Milestone 4b).</summary>
     public static readonly EventId SagaHistoryPurged = new(4210, nameof(SagaHistoryPurged));
 }

@@ -252,10 +252,28 @@ public static class OrderFulfillmentSaga
 
         private async Task SetStatusAsync(string status, string? reason)
         {
-            var applied = await context.CallActivityAsync<bool>(
-                FulfillmentActivities.UpdateOrderStatus,
-                new OrderStatusChange(OrderId, status, reason),
-                ActivityRetry);
+            bool applied;
+            try
+            {
+                applied = await context.CallActivityAsync<bool>(
+                    FulfillmentActivities.UpdateOrderStatus,
+                    new OrderStatusChange(OrderId, status, reason),
+                    ActivityRetry);
+            }
+            catch (TaskFailedException ex)
+            {
+                // Orders.Api stayed unreachable (or kept failing) through every retry. The
+                // orchestration fails with this exception, leaving the order in its last status;
+                // the runbook in docs/architecture.md section 10 has the manual recovery.
+                _log.LogError(
+                    SagaLogEvents.OrderStatusUpdateFailed,
+                    "OrderStatusUpdateFailed: could not move order {OrderId} to {TargetStatus} after every retry ({Error}). The saga fails here and the order stays in its last status until someone recovers it.",
+                    OrderId,
+                    status,
+                    ex.FailureDetails.ErrorMessage);
+                throw;
+            }
+
             if (!applied)
             {
                 _log.LogWarning(

@@ -37,11 +37,13 @@ public sealed class ComposeStack : IDisposable
     private readonly HttpClient _orders = new() { BaseAddress = Url("ORDERS", "http://localhost:5106") };
     private readonly HttpClient _inventory = new() { BaseAddress = Url("INVENTORY", "http://localhost:5101") };
     private readonly HttpClient _shipping = new() { BaseAddress = Url("SHIPPING", "http://localhost:5102") };
+    private readonly HttpClient _gateway = new() { BaseAddress = Url("GATEWAY", "http://localhost:5104") };
 
     public ComposeStack()
     {
         var key = Environment.GetEnvironmentVariable("MESHLOOM_E2E_INTERNAL_API_KEY") ?? InternalKeyFromDotEnv();
         _inventory.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, key);
+        _gateway.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, key);
     }
 
     public async Task AuthenticateAsync()
@@ -120,6 +122,11 @@ public sealed class ComposeStack : IDisposable
         return await response.Content.ReadFromJsonAsync<JsonElement>();
     }
 
+    /// <summary>GET /v1/charges?orderId= on FakePaymentGateway (internal key): every charge,
+    /// including a Voided tombstone, with its status as the enum's number.</summary>
+    public async Task<IReadOnlyList<JsonElement>> ChargesAsync(Guid orderId) =>
+        (await _gateway.GetFromJsonAsync<JsonElement>($"/v1/charges?orderId={orderId}")).EnumerateArray().ToList();
+
     public async Task<JsonElement> ShipmentAsync(Guid orderId) =>
         await _shipping.GetFromJsonAsync<JsonElement>($"/v1/shipments/{orderId}");
 
@@ -128,6 +135,7 @@ public sealed class ComposeStack : IDisposable
         _orders.Dispose();
         _inventory.Dispose();
         _shipping.Dispose();
+        _gateway.Dispose();
     }
 
     private static Uri Url(string service, string fallback) =>

@@ -289,6 +289,25 @@ public sealed class OrderFulfillmentSagaTests
     }
 
     [Fact]
+    public async Task StatusUpdateFailingAfterItsRetries_LogsTheAlert_ThenFailsTheOrchestration()
+    {
+        var context = Context();
+        ReplyInventoryReserved(context);
+        ReplyPaymentCharged(context);
+        context.ActivityResult = (name, input) => name == FulfillmentActivities.UpdateOrderStatus && ((OrderStatusChange)input!).Status == "PaymentCharged"
+            ? throw ActivityFailure(name)
+            : name == FulfillmentActivities.UpdateOrderStatus ? true : null;
+
+        await Assert.ThrowsAsync<TaskFailedException>(() => OrderFulfillmentSaga.Run(context));
+
+        var alert = Assert.Single(context.Logs, e => e.EventId == SagaLogEvents.OrderStatusUpdateFailed);
+        Assert.Equal(LogLevel.Error, alert.Level);
+        Assert.Contains(OrderId(context).ToString(), alert.Message);
+        Assert.Contains("PaymentCharged", alert.Message);
+        Assert.DoesNotContain("activity:SendArrangeShipment", context.Journal);
+    }
+
+    [Fact]
     public async Task CustomStatus_ShowsTheStepInProgress()
     {
         var context = Context();
