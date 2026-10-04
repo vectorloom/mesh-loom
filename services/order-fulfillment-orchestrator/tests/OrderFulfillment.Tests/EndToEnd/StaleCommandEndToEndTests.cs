@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
+using MeshLoom.Testing;
 using OrderFulfillment.Orchestrator.Messaging;
 
 namespace OrderFulfillment.Tests.EndToEnd;
@@ -8,6 +9,9 @@ namespace OrderFulfillment.Tests.EndToEnd;
 /// <summary>
 /// Recreates the orchestrator with short payment and inventory reply timeouts for the stale-command
 /// tests, and restores the compose defaults afterwards (and restarts any worker a test stopped).
+/// Each recreate waits for the Durable host's lease, not just /health/ready: the killed container
+/// doesn't release it, and until the new one holds it no orchestration runs (15-30 s in the
+/// Milestone 5 runs), while readiness answers within seconds.
 /// </summary>
 public sealed class ShortTimeoutOrchestratorFixture : IAsyncLifetime
 {
@@ -15,34 +19,40 @@ public sealed class ShortTimeoutOrchestratorFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        if (Environment.GetEnvironmentVariable(E2EFactAttribute.Variable) != "1")
+        if (!E2EFactAttribute.Enabled)
         {
             return;
         }
 
-        await ComposeControl.RecreateAsync("order-fulfillment-orchestrator", new Dictionary<string, string?>
+        await RecreateOrchestratorAsync(new Dictionary<string, string?>
         {
             ["FULFILLMENT_PAYMENT_TIMEOUT"] = StepTimeout.ToString("c"),
             ["FULFILLMENT_INVENTORY_TIMEOUT"] = StepTimeout.ToString("c"),
         });
-        await ComposeControl.WaitForReadyAsync("http://localhost:5111/health/ready", TimeSpan.FromMinutes(2));
     }
 
     public async Task DisposeAsync()
     {
-        if (Environment.GetEnvironmentVariable(E2EFactAttribute.Variable) != "1")
+        if (!E2EFactAttribute.Enabled)
         {
             return;
         }
 
         await ComposeControl.StartAsync("mesh-loom-workers-payment");
         await ComposeControl.StartAsync("mesh-loom-workers-inventory");
-        await ComposeControl.RecreateAsync("order-fulfillment-orchestrator", new Dictionary<string, string?>
+        await RecreateOrchestratorAsync(new Dictionary<string, string?>
         {
             ["FULFILLMENT_PAYMENT_TIMEOUT"] = null,
             ["FULFILLMENT_INVENTORY_TIMEOUT"] = null,
         });
+    }
+
+    private static async Task RecreateOrchestratorAsync(IReadOnlyDictionary<string, string?> overrides)
+    {
+        var since = DateTimeOffset.UtcNow.AddSeconds(-1);
+        await ComposeControl.RecreateAsync("order-fulfillment-orchestrator", overrides);
         await ComposeControl.WaitForReadyAsync("http://localhost:5111/health/ready", TimeSpan.FromMinutes(2));
+        await ComposeControl.WaitForLogAsync("mesh-loom-order-fulfillment-orchestrator", since, "Host lock lease acquired", TimeSpan.FromMinutes(3));
     }
 }
 
@@ -62,6 +72,7 @@ public sealed class StaleCommandEndToEndTests(ShortTimeoutOrchestratorFixture _)
     private const string ServiceBusConnection = "Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true";
     private const int ApprovedCharge = 0;
     private const int VoidedCharge = 3;
+    private const int ReleasedReservation = 2;
     private const int AlreadyCancelledReservation = 3;
 
     private readonly ComposeStack _stack = new();
@@ -71,22 +82,29 @@ public sealed class StaleCommandEndToEndTests(ShortTimeoutOrchestratorFixture _)
     {
         await _stack.AuthenticateAsync();
         var product = (await _stack.ProductsAsync()).Last(p => p.Price <= 100m && p.Stock >= 2);
-        var stockBefore = await _stack.StockAsync(product.Id);
 
-        await ComposeControl.StopAsync("mesh-loom-workers-payment");
-        var orderId = await _stack.PlaceOrderAsync($"e2e-stale-charge-{Guid.NewGuid():N}", product, 1);
-        Assert.Equal("InventoryReserved", await _stack.WaitForStatusAsync(orderId, "InventoryReserved", "Failed", "Compensated", "Completed"));
-
-        // The saga sent ChargePayment with a 20 s time-to-live; take it before it expires.
-        var stale = await TakeCommandAsync("payment-queue", orderId, "ChargePayment");
-
+        Guid orderId;
+        ServiceBusReceivedMessage stale;
         var since = DateTimeOffset.UtcNow;
-        await ComposeControl.StartAsync("mesh-loom-workers-payment");
+        await ComposeControl.StopAsync("mesh-loom-workers-payment");
+        try
+        {
+            orderId = await _stack.PlaceOrderAsync($"e2e-stale-charge-{Guid.NewGuid():N}", product, 1);
+            Assert.Equal("InventoryReserved", await _stack.WaitForStatusAsync(orderId, "InventoryReserved", "Failed", "Compensated", "Completed"));
+
+            // The saga sent ChargePayment with a 20 s time-to-live; take it before it expires.
+            stale = await TakeCommandAsync("payment-queue", orderId, "ChargePayment");
+            since = DateTimeOffset.UtcNow;
+        }
+        finally
+        {
+            // Restarted on every path, so a failure here can't leave the next test without it.
+            await ComposeControl.StartAsync("mesh-loom-workers-payment");
+        }
 
         // The payment step times out: RefundPayment (nothing charged, so a Voided tombstone) and
         // ReleaseInventory, then Compensated.
         Assert.Equal("Compensated", await _stack.WaitForStatusAsync(orderId, "Compensated", "Failed", "Completed"));
-        Assert.Equal(stockBefore, await _stack.StockAsync(product.Id));
 
         await ResubmitAsync("payment-queue", stale);
         await WaitUntilConsumedAsync("payment-queue", orderId);
@@ -96,7 +114,11 @@ public sealed class StaleCommandEndToEndTests(ShortTimeoutOrchestratorFixture _)
         Assert.DoesNotContain(charges, c => c.GetProperty("status").GetInt32() == ApprovedCharge);
         Assert.Contains(charges, c => c.GetProperty("status").GetInt32() == VoidedCharge);
         Assert.Contains("Voided", workerLog);
-        Assert.Equal(stockBefore, await _stack.StockAsync(product.Id));
+
+        // This order's stock stayed released: the stale command reserved nothing again.
+        var reservation = await _stack.ReservationAsync(orderId);
+        Assert.NotNull(reservation);
+        Assert.Equal(ReleasedReservation, reservation!.Value.GetProperty("outcome").GetInt32());
     }
 
     [E2EFact]
@@ -104,15 +126,22 @@ public sealed class StaleCommandEndToEndTests(ShortTimeoutOrchestratorFixture _)
     {
         await _stack.AuthenticateAsync();
         var product = (await _stack.ProductsAsync()).Last(p => p.Price <= 100m && p.Stock >= 2);
-        var stockBefore = await _stack.StockAsync(product.Id);
 
-        await ComposeControl.StopAsync("mesh-loom-workers-inventory");
-        var orderId = await _stack.PlaceOrderAsync($"e2e-stale-reserve-{Guid.NewGuid():N}", product, 1);
-
-        var stale = await TakeCommandAsync("inventory-queue", orderId, "ReserveInventory");
-
+        Guid orderId;
+        ServiceBusReceivedMessage stale;
         var since = DateTimeOffset.UtcNow;
-        await ComposeControl.StartAsync("mesh-loom-workers-inventory");
+        await ComposeControl.StopAsync("mesh-loom-workers-inventory");
+        try
+        {
+            orderId = await _stack.PlaceOrderAsync($"e2e-stale-reserve-{Guid.NewGuid():N}", product, 1);
+            stale = await TakeCommandAsync("inventory-queue", orderId, "ReserveInventory");
+            since = DateTimeOffset.UtcNow;
+        }
+        finally
+        {
+            // Restarted on every path, so a failure here can't leave the next test without it.
+            await ComposeControl.StartAsync("mesh-loom-workers-inventory");
+        }
 
         // The inventory step times out: ReleaseInventory (nothing reserved, so a Cancelled
         // tombstone), then Failed (Pending can't become Compensated).
@@ -126,7 +155,6 @@ public sealed class StaleCommandEndToEndTests(ShortTimeoutOrchestratorFixture _)
         Assert.NotNull(reservation);
         Assert.Equal(AlreadyCancelledReservation, reservation!.Value.GetProperty("outcome").GetInt32());
         Assert.Empty(reservation.Value.GetProperty("lines").EnumerateArray());
-        Assert.Equal(stockBefore, await _stack.StockAsync(product.Id));
     }
 
     public void Dispose() => _stack.Dispose();
@@ -137,7 +165,8 @@ public sealed class StaleCommandEndToEndTests(ShortTimeoutOrchestratorFixture _)
     {
         await using var client = new ServiceBusClient(ServiceBusConnection);
         await using var receiver = client.CreateReceiver(queue);
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        // Generous: the saga sends the command only once it runs; its 20 s time-to-live starts then.
+        var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(2);
         while (DateTime.UtcNow < deadline)
         {
             var message = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(2));
@@ -192,22 +221,11 @@ public sealed class StaleCommandEndToEndTests(ShortTimeoutOrchestratorFixture _)
         throw new TimeoutException($"The resubmitted command for order {orderId} is still on {queue}.");
     }
 
-    private static async Task<string> WaitForLogAsync(string container, DateTimeOffset since, Guid orderId, string text)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
-        while (DateTime.UtcNow < deadline)
-        {
-            var line = (await ComposeControl.LogsAsync(container, since))
-                .Split('\n')
-                .FirstOrDefault(l => l.Contains(orderId.ToString()) && l.Contains(text));
-            if (line is not null)
-            {
-                return line;
-            }
-
-            await Task.Delay(1000);
-        }
-
-        throw new TimeoutException($"{container} never logged '{text}' for order {orderId}.");
-    }
+    private static Task<string> WaitForLogAsync(string container, DateTimeOffset since, Guid orderId, string text) =>
+        ComposeControl.WaitForLogAsync(
+            container,
+            since,
+            line => line.Contains(orderId.ToString()) && line.Contains(text),
+            TimeSpan.FromSeconds(60),
+            $"'{text}' for order {orderId}");
 }

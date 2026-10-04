@@ -2,26 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using MeshLoom.Testing;
 
 namespace OrderFulfillment.Tests.EndToEnd;
-
-/// <summary>
-/// An xUnit fact that runs only with MESHLOOM_E2E=1, against the running docker-compose stack
-/// (build-all.sh runs this category in a pass of its own when the variable is set). Tagged
-/// Category=E2E so the normal pass can filter it out.
-/// </summary>
-public sealed class E2EFactAttribute : FactAttribute
-{
-    public const string Variable = "MESHLOOM_E2E";
-
-    public E2EFactAttribute()
-    {
-        if (Environment.GetEnvironmentVariable(Variable) != "1")
-        {
-            Skip = $"End-to-end test against the compose stack; set {Variable}=1 to run it (docs/architecture.md section 10).";
-        }
-    }
-}
 
 /// <summary>
 /// Clients for the compose stack's published ports (overridable with MESHLOOM_E2E_* variables).
@@ -69,9 +52,6 @@ public sealed class ComposeStack : IDisposable
             .OrderByDescending(p => p.Price)
             .ToList();
     }
-
-    public async Task<int> StockAsync(Guid productId) =>
-        (await _inventory.GetFromJsonAsync<JsonElement>($"/v1/products/{productId}")).GetProperty("stockLevel").GetInt32();
 
     public async Task<Guid> PlaceOrderAsync(string customerId, Product product, int quantity)
     {
@@ -143,14 +123,8 @@ public sealed class ComposeStack : IDisposable
 
     private static string InternalKeyFromDotEnv()
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "build-all.sh")))
-        {
-            directory = directory.Parent;
-        }
-
-        var dotEnv = directory is null ? null : Path.Combine(directory.FullName, "infra", ".env");
-        var line = dotEnv is not null && File.Exists(dotEnv)
+        var dotEnv = Path.Combine(RepoRoot.Path, "infra", ".env");
+        var line = File.Exists(dotEnv)
             ? File.ReadLines(dotEnv).FirstOrDefault(l => l.StartsWith("INTERNAL_API_KEY=", StringComparison.Ordinal))
             : null;
         return line?["INTERNAL_API_KEY=".Length..].Trim()

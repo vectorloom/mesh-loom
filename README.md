@@ -76,6 +76,8 @@ MESHLOOM_E2E=1 ./build-all.sh       # also runs the end-to-end tests against the
 
 The end-to-end tests (category `E2E`) place real orders through the compose stack and check that the fulfillment saga completes a normal order and compensates a declined one. Since Milestone 4b they also prove a stale command can't act on a compensated order: those tests stop and start workers and recreate the orchestrator with short timeouts (restoring it afterwards), so run them against a stack nothing else is using. They read the internal key from `infra/.env` (or `MESHLOOM_E2E_INTERNAL_API_KEY`). See [docs/architecture.md](docs/architecture.md) section 10.
 
+Only one E2E run drives the stack at a time: every E2E suite holds an exclusive lock on `tmp/e2e.lock`, and a second run waits up to `MESHLOOM_E2E_LOCK_TIMEOUT` (default 10 minutes) before failing with a message naming the file. `build-all.sh` runs each `dotnet test` with a hang timeout and a mini dump (`MESHLOOM_TEST_HANG_TIMEOUT`, default `10m`) and each solution's tests under an overall timeout (`MESHLOOM_TEST_SOLUTION_TIMEOUT`, default `20m`), writes results to `TestResults/`, and ends with a per-solution summary; its exit code is non-zero if anything failed. See [docs/architecture.md](docs/architecture.md) section 15.
+
 ## Repository layout
 
 This repo uses one solution per service rather than a single root solution. Each service is intentionally isolated so it can be opened, built, and tested independently. The design split is:

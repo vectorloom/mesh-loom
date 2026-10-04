@@ -29,3 +29,9 @@ appsettings.Local.json
 **/local.settings.json
 
 Claude outputs
+
+## Test output (build-all.sh), hang dumps, and the E2E lock (tmp/e2e.lock)
+TestResults/
+*.dmp
+*.stackdump
+tmp/

@@ -5,6 +5,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- E2ELockTests run this assembly as a second process (E2ELockProbe.Main) to prove the E2E
+         lock holds across processes; the test runner never calls Main. -->
+    <GenerateProgramFile>false</GenerateProgramFile>
   </PropertyGroup>
 
   <ItemGroup>
@@ -39,6 +42,8 @@
     <Compile Include="..\..\..\shared-building-blocks\tests\TestImages.cs" Link="TestImages.cs" />
     <!-- The capturing logger the worker tests share. -->
     <Compile Include="..\..\..\shared-building-blocks\tests\WorkerTestSupport.cs" Link="WorkerTestSupport.cs" />
+    <!-- The E2E opt-in attribute and the cross-process E2E lock, shared with Storefront.Web.Tests. -->
+    <Compile Include="..\..\..\shared-building-blocks\tests\EndToEndSupport.cs" Link="EndToEndSupport.cs" />
   </ItemGroup>
 
   <ItemGroup>

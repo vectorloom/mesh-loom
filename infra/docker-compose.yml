@@ -487,6 +487,11 @@ services:
       Fulfillment__ShipmentTimeout: ${FULFILLMENT_SHIPMENT_TIMEOUT:-${FULFILLMENT_STEP_TIMEOUT:-00:10:00}}
       # How long a finished saga's history is kept before the hourly purge (Milestone 4b).
       Fulfillment__HistoryRetention: ${FULFILLMENT_HISTORY_RETENTION:-7.00:00:00}
+      # Local only (Milestone 5 part 0): a recreated container comes back while the killed one's
+      # app lease (60 s) is still valid, and with the default 5-minute acquire interval the new
+      # host then ran no saga for up to 5 minutes. Retrying every 10 s bounds that to about 70 s.
+      # host.json keeps the defaults for Azure (docs/architecture.md section 2c).
+      AzureFunctionsJobHost__extensions__durableTask__appLeaseOptions__acquireInterval: "00:00:10"
     ports:
       - "5111:80"
     healthcheck:

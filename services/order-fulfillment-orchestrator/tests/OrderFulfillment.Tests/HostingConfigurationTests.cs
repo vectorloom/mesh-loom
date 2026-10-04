@@ -31,6 +31,10 @@ public sealed class HostingConfigurationTests
         Assert.Contains("WEBSITE_HOSTNAME:", service);
         Assert.Matches(new Regex(@"ServiceBusConnection: "".*UseDevelopmentEmulator=true"""), service);
         Assert.Matches(new Regex(@"AzureWebJobsStorage: "".*azurite:10000"), service);
+
+        // Milestone 5: with the default 5-minute app-lease acquire interval, a recreated container
+        // ran no saga for up to 5 minutes (the killed one's lease was still valid at its first try).
+        Assert.Contains(@"AzureFunctionsJobHost__extensions__durableTask__appLeaseOptions__acquireInterval: ""00:00:10""", service);
     }
 
     [Fact]

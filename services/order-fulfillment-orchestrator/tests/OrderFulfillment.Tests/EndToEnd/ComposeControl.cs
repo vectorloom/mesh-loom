@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using MeshLoom.Testing;
 
 namespace OrderFulfillment.Tests.EndToEnd;
 
@@ -9,8 +10,6 @@ namespace OrderFulfillment.Tests.EndToEnd;
 /// </summary>
 public static class ComposeControl
 {
-    private static readonly string RepoRoot = FindRepoRoot();
-
     public static Task StopAsync(string container) => DockerAsync(["stop", container]);
 
     public static Task StartAsync(string container) => DockerAsync(["start", container]);
@@ -24,6 +23,28 @@ public static class ComposeControl
     /// <summary>The container's log lines since <paramref name="since"/>.</summary>
     public static async Task<string> LogsAsync(string container, DateTimeOffset since) =>
         await DockerAsync(["logs", "--since", since.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"), container]);
+
+    /// <summary>Polls the container's log until a line since <paramref name="since"/> contains
+    /// <paramref name="text"/>, and returns that line.</summary>
+    public static Task<string> WaitForLogAsync(string container, DateTimeOffset since, string text, TimeSpan timeout) =>
+        WaitForLogAsync(container, since, line => line.Contains(text), timeout, $"'{text}'");
+
+    public static async Task<string> WaitForLogAsync(string container, DateTimeOffset since, Func<string, bool> match, TimeSpan timeout, string description)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            var line = (await LogsAsync(container, since)).Split('\n').FirstOrDefault(match);
+            if (line is not null)
+            {
+                return line;
+            }
+
+            await Task.Delay(1000);
+        }
+
+        throw new TimeoutException($"{container} never logged {description} within {timeout}.");
+    }
 
     /// <summary>Polls <paramref name="url"/> until it answers 200.</summary>
     public static async Task WaitForReadyAsync(string url, TimeSpan timeout)
@@ -54,7 +75,7 @@ public static class ComposeControl
     {
         var start = new ProcessStartInfo("docker")
         {
-            WorkingDirectory = RepoRoot,
+            WorkingDirectory = RepoRoot.Path,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -87,22 +108,15 @@ public static class ComposeControl
 
         return await stdout + await stderr;
     }
-
-    private static string FindRepoRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "build-all.sh")))
-        {
-            directory = directory.Parent;
-        }
-
-        return directory?.FullName ?? throw new InvalidOperationException("Repo root (build-all.sh) not found.");
-    }
 }
 
-/// <summary>Every E2E class shares the one compose stack, so they run one at a time.</summary>
+/// <summary>
+/// Every E2E class shares the one compose stack, so they run one at a time within this assembly;
+/// the collection fixture holds the cross-process <see cref="E2ELock"/> for the whole collection,
+/// so no other E2E run (another process, or the Storefront's suite) overlaps it.
+/// </summary>
 [CollectionDefinition(Name)]
-public sealed class EndToEndCollection
+public sealed class EndToEndCollection : ICollectionFixture<E2ELockFixture>
 {
     public const string Name = "End-to-end against compose";
 }
