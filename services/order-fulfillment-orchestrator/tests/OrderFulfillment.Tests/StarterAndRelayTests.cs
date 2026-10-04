@@ -33,10 +33,10 @@ public sealed class StarterAndRelayTests
         var fulfillment = Assert.IsType<FulfillmentInput>(input);
         Assert.Equal(order.OrderId, fulfillment.OrderId);
         Assert.Equal(order.TotalAmount, fulfillment.TotalAmount);
-        Assert.Equal(order.PaymentMethodToken, fulfillment.PaymentMethodToken);
+        Assert.Equal(order.RecipientName, fulfillment.RecipientName);
         Assert.Equal([new FulfillmentLine(order.Items[0].ProductId, order.Items[0].Quantity)], fulfillment.Lines);
         Assert.Equal(TimeSpan.FromMinutes(4), fulfillment.Timeouts.Step);
-        Assert.DoesNotContain(order.PaymentMethodToken!, fulfillment.ToString());
+        Assert.DoesNotContain(order.PaymentMethodToken!, System.Text.Json.JsonSerializer.Serialize(fulfillment)); // Milestone 4b
     }
 
     [Theory]

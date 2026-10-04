@@ -24,7 +24,7 @@ namespace Workers.Payment.Tests;
 /// </summary>
 public class ChargePaymentConsumerTests
 {
-    private const string FullToken = "pm_test_visa_4242424242424242";
+    private const string FullToken = WorkerTestHost.PaymentMethodToken;
 
     [Fact]
     public async Task Approved_ChargesWithOrderIdAsIdempotencyKey_AndRepliesPaymentCharged_AndNothingElse()
@@ -282,9 +282,59 @@ public class ChargePaymentConsumerTests
     }
 
     [Fact]
+    public async Task TheTokenIsFetchedJustInTime_FromOrdersApi_BeforeCharging()
+    {
+        await using var host = await WorkerTestHost.StartAsync();
+        var command = NewCommand();
+        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charge(command, ChargeStatus.Approved));
+
+        await host.DeliverAsync(command);
+
+        var fetch = Assert.Single(host.OrdersApi.Requests);
+        Assert.Equal(HttpMethod.Get, fetch.Method);
+        Assert.Equal($"/v1/internal/orders/{command.OrderId}/payment-method", fetch.Path);
+        Assert.Equal(WorkerTestSettings.ApiKey, fetch.ApiKey);
+        using var body = JsonDocument.Parse(Assert.Single(host.PaymentGateway.Requests).Body);
+        Assert.Equal(FullToken, body.RootElement.GetProperty("cardToken").GetString());
+        Assert.Single(host.Harness.Sent.Select<PaymentCharged>().ToList());
+    }
+
+    [Fact]
+    public async Task NoPaymentMethodOnFile_IsADeclineReply_NotARetryLoop_AndNothingIsCharged()
+    {
+        await using var host = await WorkerTestHost.StartAsync();
+        var command = NewCommand();
+        host.OrdersApi.Respond = (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+
+        await host.DeliverAsync(command);
+
+        Assert.Single(host.OrdersApi.Requests);
+        Assert.Empty(host.PaymentGateway.Requests);
+        var reply = Assert.Single(host.Harness.Sent.Select<PaymentDeclined>().ToList());
+        Assert.Equal(ChargePaymentConsumer.NoPaymentMethod, reply.Context.Message.Reason);
+        Assert.Empty(Faults(host));
+        Assert.Empty(DeadLettered(host));
+    }
+
+    [Fact]
+    public async Task ACommandStillCarryingAToken_IsChargedWithIt_WithoutAFetch()
+    {
+        // Sent before Milestone 4b.
+        await using var host = await WorkerTestHost.StartAsync();
+        var command = NewCommand() with { PaymentMethodToken = "pm_legacy_mc_5555555555554444" };
+        host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charge(command, ChargeStatus.Approved));
+
+        await host.DeliverAsync(command);
+
+        Assert.Empty(host.OrdersApi.Requests);
+        using var body = JsonDocument.Parse(Assert.Single(host.PaymentGateway.Requests).Body);
+        Assert.Equal("pm_legacy_mc_5555555555554444", body.RootElement.GetProperty("cardToken").GetString());
+    }
+
+    [Fact]
     public void ChargePaymentToString_MasksTheToken()
     {
-        var text = NewCommand().ToString();
+        var text = (NewCommand() with { PaymentMethodToken = FullToken }).ToString();
 
         Assert.DoesNotContain(FullToken, text);
         Assert.Contains(PaymentMethodTokenMasking.Mask(FullToken)!, text);
@@ -292,12 +342,13 @@ public class ChargePaymentConsumerTests
 
     private static ChargePayment NewCommand()
     {
+        // As the saga sends it since Milestone 4b: no token, so the worker fetches it just in time.
         var orderId = Guid.NewGuid();
         return new ChargePayment(
             CommandIds.For<ChargePayment>(orderId),
             orderId,
             59.97m,
-            FullToken,
+            PaymentMethodToken: null,
             "Ada Lovelace",
             "1 Analytical Engine Way");
     }
@@ -308,7 +359,7 @@ public class ChargePaymentConsumerTests
             command.OrderId,
             status,
             command.Amount,
-            PaymentMethodTokenMasking.Mask(command.PaymentMethodToken)!,
+            PaymentMethodTokenMasking.Mask(FullToken)!,
             declineReason));
 
     /// <summary>Deliveries whose consume ended in an exception. The harness records one entry per

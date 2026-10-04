@@ -24,12 +24,15 @@ namespace Workers.Payment.Consumers;
 /// </summary>
 public sealed class ChargePaymentConsumer(
     PaymentGatewayClient paymentGateway,
+    OrdersApiClient ordersApi,
     ILogger<ChargePaymentConsumer> logger) : IConsumer<ChargePayment>
 {
+    /// <summary>The decline reason when Orders.Api has no payment method for the order.</summary>
+    public const string NoPaymentMethod = "No payment method on file for the order.";
+
     public async Task Consume(ConsumeContext<ChargePayment> context)
     {
         var command = context.Message;
-        var maskedToken = PaymentMethodTokenMasking.Mask(command.PaymentMethodToken);
 
         using var scope = logger.BeginScope(new Dictionary<string, object?>
         {
@@ -37,8 +40,22 @@ public sealed class ChargePaymentConsumer(
             ["CorrelationId"] = context.CorrelationId,
         });
 
+        // Just in time (Milestone 4b): the saga no longer carries the token, so read it from
+        // Orders.Api now. A command sent before 4b still carries it and is charged with that.
+        var token = string.IsNullOrEmpty(command.PaymentMethodToken)
+            ? await ordersApi.GetPaymentMethodTokenAsync(command.OrderId, context.CancellationToken)
+            : command.PaymentMethodToken;
+        if (string.IsNullOrEmpty(token))
+        {
+            // A business outcome, not a retry loop: the order has no payment method to charge.
+            await context.SendFulfillmentReply(new PaymentDeclined(command.OrderId, command.CommandId, NoPaymentMethod));
+            logger.LogWarning("Order {OrderId} has no payment method on file; replied PaymentDeclined.", command.OrderId);
+            return;
+        }
+
+        var maskedToken = PaymentMethodTokenMasking.Mask(token);
         var charge = await paymentGateway.ChargeAsync(
-            new ChargeRequest(command.OrderId, command.Amount, command.PaymentMethodToken),
+            new ChargeRequest(command.OrderId, command.Amount, token),
             idempotencyKey: command.OrderId.ToString(),
             context.CancellationToken);
 

@@ -65,6 +65,19 @@ public static class OrderEndpoints
         .ProducesProblem(StatusCodes.Status409Conflict)
         .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
+        group.MapGet("/orders/{id:guid}/payment-method", async (Guid id, ISender mediator, CancellationToken cancellationToken) =>
+        {
+            var response = await mediator.Send(new GetPaymentMethodQuery(id), cancellationToken);
+            return response is null
+                ? Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No payment method for this order.")
+                : Results.Ok(response);
+        })
+        .WithName("GetPaymentMethod")
+        .WithSummary("The order's payment-method token, for the payment worker to fetch just before charging (Milestone 4b). Internal key only; the token is never logged unmasked.")
+        .Produces<PaymentMethodResponse>()
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status404NotFound);
+
         group.MapPost("/orders/{id:guid}/approve", (Guid id, ReviewDecisionRequest? request, ISender mediator, CancellationToken cancellationToken) =>
             ReviewAsync(new ReviewOrderCommand(id, ReviewDecision.Approve, request?.Reason), mediator, cancellationToken))
         .WithName("ApproveOrder")

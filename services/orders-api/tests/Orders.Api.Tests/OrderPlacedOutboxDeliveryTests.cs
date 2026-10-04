@@ -44,11 +44,13 @@ public class OrderPlacedOutboxDeliveryTests(OrdersApiFixture fixture)
         var fetched = await getResponse.Content.ReadFromJsonAsync<OrderResponse>();
         Assert.Equal(created.OrderId, fetched!.OrderId);
 
-        // Service Bus leg: a message lands on order-placed-trigger via MassTransit's outbox, and it
-        // is still the full OrderPlaced the workers need.
+        // Service Bus leg: a message lands on order-placed-trigger via MassTransit's outbox, with
+        // the shipping details the saga needs but, since Milestone 4b, never the payment token
+        // (Workers.Payment fetches it just in time).
         var message = await fixture.ReceiveFromOrderPlacedTriggerAsync(created.OrderId.ToString(), TimeSpan.FromSeconds(30));
         Assert.NotNull(message);
-        Assert.Contains(TestOrderData.PaymentMethodToken, message!.Body.ToString());
+        Assert.Contains(TestOrderData.Shipping.RecipientName, message!.Body.ToString());
+        Assert.DoesNotContain(TestOrderData.PaymentMethodToken, message.Body.ToString());
 
         // Event Grid leg: EventGridOutboxDispatcher's next poll cycle publishes it to the namespace
         // topic. The push subscription (analytics' stand-in) gets it...

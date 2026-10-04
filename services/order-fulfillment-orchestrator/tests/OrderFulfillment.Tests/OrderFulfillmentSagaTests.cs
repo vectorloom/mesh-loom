@@ -261,14 +261,14 @@ public sealed class OrderFulfillmentSagaTests
     }
 
     [Fact]
-    public async Task OrderWithoutPaymentOrShippingDetails_FailsWithoutSendingAnything()
+    public async Task OrderWithoutShippingDetails_FailsWithoutSendingAnything()
     {
-        var context = Context(Input() with { PaymentMethodToken = null });
+        var context = Context(Input() with { ShippingAddress = null });
 
         var outcome = await OrderFulfillmentSaga.Run(context);
 
         Assert.Equal(["status:Failed"], context.Journal);
-        Assert.Equal("Order is missing payment or shipping details.", outcome.Reason);
+        Assert.Equal("Order is missing shipping details.", outcome.Reason);
     }
 
     [Fact]
@@ -304,7 +304,7 @@ public sealed class OrderFulfillmentSagaTests
     }
 
     [Fact]
-    public async Task TheSagaLogsWithTheOrderIdInScope_AndNeverThePaymentToken()
+    public async Task TheSagaLogsWithTheOrderIdInScope()
     {
         var context = Context();
         ReplyInventoryReserved(context);
@@ -315,7 +315,49 @@ public sealed class OrderFulfillmentSagaTests
 
         Assert.NotEmpty(context.Logs);
         Assert.All(context.Logs, e => Assert.Equal(OrderId(context), e.ScopeValue("OrderId")));
-        Assert.DoesNotContain(context.Logs, e => e.AllText.Contains(Input().PaymentMethodToken!));
+    }
+
+    /// <summary>
+    /// Milestone 4b: the token must not appear in anything the task hub stores. Starting from an
+    /// OrderPlaced that still carries one (as a pre-4b message would), serialize the orchestration
+    /// input and every activity input and output, on the happy path and on every compensation path,
+    /// and look for it.
+    /// </summary>
+    [Theory]
+    [InlineData("completed")]
+    [InlineData("declined")]
+    [InlineData("shipment-failed")]
+    [InlineData("payment-timeout")]
+    public async Task ThePaymentToken_IsInNoInputOrOutputTheTaskHubStores(string path)
+    {
+        const string token = "pm_live_visa_4000056655665556";
+        var order = new Integration.EventBus.Events.OrderPlaced(
+            Guid.NewGuid(), DateTimeOffset.UtcNow, Guid.NewGuid(), "customer-1", 59.97m,
+            [new Integration.EventBus.Events.OrderPlacedLineItem(Guid.NewGuid(), 3, 19.99m)],
+            PaymentMethodToken: token, RecipientName: "Ada Lovelace", ShippingAddress: "1 Analytical Engine Way");
+        var input = FulfillmentInput.From(order, Timeouts);
+        var context = Context(input);
+        ReplyInventoryReserved(context);
+        ReplyCompensations(context);
+        if (path != "payment-timeout")
+        {
+            context.Reply(SagaEvents.PaymentResult, new PaymentResult(Guid.NewGuid(), path != "declined", Guid.NewGuid(), path == "declined" ? "Declined." : null));
+        }
+
+        context.Reply(SagaEvents.ShipmentResult, path == "shipment-failed"
+            ? new ShipmentResult(Guid.NewGuid(), false, null, null, null, "Rejected.")
+            : new ShipmentResult(Guid.NewGuid(), true, Guid.NewGuid(), "FSC1", new DateOnly(2026, 10, 7), null));
+
+        var outcome = await OrderFulfillmentSaga.Run(context);
+
+        var stored = new List<object?> { input, outcome };
+        stored.AddRange(context.ActivityCalls.Select(call => call.Input));
+        stored.AddRange(context.ActivityCalls.Select(call => context.ActivityResult(call.Name, call.Input)));
+        stored.AddRange(context.CustomStatuses);
+        var serialized = string.Join("\n", stored.Select(item => System.Text.Json.JsonSerializer.Serialize(item)));
+        Assert.Contains(FulfillmentActivities.SendChargePayment, context.ActivityCalls.Select(call => call.Name));
+        Assert.DoesNotContain(token, serialized);
+        Assert.DoesNotContain(token[..^4], serialized);
     }
 
     private static FulfillmentInput Input() => new(
@@ -323,7 +365,6 @@ public sealed class OrderFulfillmentSagaTests
         "customer-1",
         59.97m,
         [new FulfillmentLine(Guid.NewGuid(), 3)],
-        "pm_test_visa_4242424242424242",
         "Ada Lovelace",
         "1 Analytical Engine Way",
         Timeouts);

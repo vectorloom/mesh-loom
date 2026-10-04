@@ -15,7 +15,10 @@ namespace Integration.EventBus.Commands;
 /// OrderResponse never exposes it. Additive-only versioning, like events.
 /// </para>
 /// </summary>
-/// <param name="PaymentMethodToken">A payment-gateway reference, never raw card data, but still
+/// <param name="PaymentMethodToken">Optional since Milestone 4b (additive): the saga no longer sets
+/// it, so the token stays out of its history, and Workers.Payment fetches it from Orders.Api just in
+/// time. A command that still carries one (sent before 4b) is charged with it.
+/// A payment-gateway reference, never raw card data, but still
 /// sensitive: ToString() prints only the masked form (last 4), and so must any log line.</param>
 /// <param name="RecipientName">Carried on for the shipping step in Milestone 3. Unused by the
 /// payment worker since the saga sends ArrangeShipment itself; kept, since contracts only change
@@ -25,7 +28,7 @@ public sealed record ChargePayment(
     Guid CommandId,
     Guid OrderId,
     decimal Amount,
-    string PaymentMethodToken,
+    string? PaymentMethodToken,
     string RecipientName,
     string ShippingAddress) : IIntegrationCommand
 {

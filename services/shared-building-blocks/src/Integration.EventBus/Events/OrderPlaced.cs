@@ -7,7 +7,9 @@ namespace Integration.EventBus.Events;
 /// Per docs/coding-standards.md ("Event schema versioning"), only add new optional fields here;
 /// a breaking change ships as OrderPlacedV2 instead of mutating this record in place.
 /// </summary>
-/// <param name="PaymentMethodToken">Added in Milestone 3a. A payment-gateway reference (like a
+/// <param name="PaymentMethodToken">Unset since Milestone 4b (the field stays, optional): Orders.Api
+/// keeps the token in OrdersDb and Workers.Payment fetches it just in time, so it's in no message,
+/// outbox row or saga history. Added in Milestone 3a. A payment-gateway reference (like a
 /// Stripe payment-method id) that the payment worker charges against — never raw card data. Still
 /// treat it as sensitive: log only its masked form (last 4).</param>
 /// <param name="RecipientName">Added in Milestone 3a, for the shipping worker.</param>

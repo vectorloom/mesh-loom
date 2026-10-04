@@ -347,6 +347,9 @@ services:
         condition: service_started
       fake-payment-gateway:
         condition: service_healthy
+      # The payment method is fetched just in time from Orders.Api (Milestone 4b).
+      orders-api:
+        condition: service_healthy
       seq:
         condition: service_started
     environment:
@@ -355,6 +358,7 @@ services:
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       PaymentGateway__BaseUrl: http://fake-payment-gateway:8080
+      OrdersApi__BaseUrl: http://orders-api:8080
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5108:8080"
@@ -481,6 +485,8 @@ services:
       Fulfillment__InventoryTimeout: ${FULFILLMENT_INVENTORY_TIMEOUT:-${FULFILLMENT_STEP_TIMEOUT:-00:10:00}}
       Fulfillment__PaymentTimeout: ${FULFILLMENT_PAYMENT_TIMEOUT:-${FULFILLMENT_STEP_TIMEOUT:-00:10:00}}
       Fulfillment__ShipmentTimeout: ${FULFILLMENT_SHIPMENT_TIMEOUT:-${FULFILLMENT_STEP_TIMEOUT:-00:10:00}}
+      # How long a finished saga's history is kept before the hourly purge (Milestone 4b).
+      Fulfillment__HistoryRetention: ${FULFILLMENT_HISTORY_RETENTION:-7.00:00:00}
     ports:
       - "5111:80"
     healthcheck:

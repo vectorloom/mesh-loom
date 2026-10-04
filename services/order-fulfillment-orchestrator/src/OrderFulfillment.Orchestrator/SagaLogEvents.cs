@@ -33,4 +33,7 @@ public static class SagaLogEvents
     /// <summary>A command couldn't be sent even after the activity's retries. Treated like a reply
     /// timeout for that step.</summary>
     public static readonly EventId CommandNotSent = new(4208, nameof(CommandNotSent));
+
+    /// <summary>The hourly purge of finished instances' history ran (Milestone 4b).</summary>
+    public static readonly EventId SagaHistoryPurged = new(4210, nameof(SagaHistoryPurged));
 }

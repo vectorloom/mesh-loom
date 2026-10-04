@@ -63,10 +63,11 @@ public static class OrderFulfillmentSaga
             using var scope = _log.BeginScope(new Dictionary<string, object?> { ["OrderId"] = OrderId });
             _log.LogInformation(SagaLogEvents.SagaStarted, "SagaStarted: fulfilling order {OrderId} ({TotalAmount}).", OrderId, _input.TotalAmount);
 
-            if (!_input.HasPaymentAndShippingDetails)
+            if (!_input.HasShippingDetails)
             {
                 // Only an OrderPlaced from before Milestone 3a can lack these. Nothing was reserved.
-                return await FinishAsync(Failed, "Order is missing payment or shipping details.");
+                // (The payment method is checked by Workers.Payment, which fetches it just in time.)
+                return await FinishAsync(Failed, "Order is missing shipping details.");
             }
 
             // 1. Reserve inventory.

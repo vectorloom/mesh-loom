@@ -71,7 +71,9 @@ public class CreateOrderCommandHandler(
             order.CustomerId,
             order.TotalAmount,
             order.Lines.Select(line => new OrderPlacedLineItem(line.ProductId, line.Quantity, line.UnitPrice)).ToList(),
-            order.PaymentMethodToken,
+            // Not the token (Milestone 4b): it stays in OrdersDb, and Workers.Payment fetches it
+            // just in time, so it's in no message, outbox row or saga history.
+            PaymentMethodToken: null,
             order.RecipientName,
             order.ShippingAddress,
             RequiresReview: fraudCheckResult.RequiresReview);

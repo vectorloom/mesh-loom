@@ -31,7 +31,11 @@ public sealed class FulfillmentActivitiesTests
         Assert.Collection(
             _sender.Sent,
             sent => AssertSent<ReserveInventory>(sent, "inventory-queue", input.OrderId, TimeSpan.FromMinutes(3)),
-            sent => AssertSent<ChargePayment>(sent, "payment-queue", input.OrderId, TimeSpan.FromSeconds(20)),
+            sent =>
+            {
+                AssertSent<ChargePayment>(sent, "payment-queue", input.OrderId, TimeSpan.FromSeconds(20));
+                Assert.Null(((ChargePayment)sent.Command).PaymentMethodToken); // fetched just in time (Milestone 4b)
+            },
             sent => AssertSent<ArrangeShipment>(sent, "shipping-queue", input.OrderId, TimeSpan.FromMinutes(10)));
     }
 
@@ -70,7 +74,6 @@ public sealed class FulfillmentActivitiesTests
         "customer-1",
         59.97m,
         [new FulfillmentLine(Guid.NewGuid(), 3)],
-        "pm_test_visa_4242424242424242",
         "Ada Lovelace",
         "1 Analytical Engine Way",
         Timeouts);

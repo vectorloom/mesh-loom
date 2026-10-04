@@ -47,7 +47,7 @@ public sealed class FulfillmentActivities(
                 CommandIds.For<ChargePayment>(input.OrderId),
                 input.OrderId,
                 input.TotalAmount,
-                input.PaymentMethodToken!,
+                PaymentMethodToken: null, // Workers.Payment fetches it just in time (Milestone 4b)
                 input.RecipientName!,
                 input.ShippingAddress!),
             input.OrderId,

@@ -47,7 +47,8 @@ builder.Services.AddSingleton<ICommandSender, ServiceBusCommandSender>();
 
 builder.Services.AddOptions<FulfillmentOptions>()
     .Bind(builder.Configuration.GetSection(FulfillmentOptions.SectionName))
-    .Validate(o => o.StepTimeout > TimeSpan.Zero && o.CompensationTimeout > TimeSpan.Zero, "Fulfillment timeouts must be positive.");
+    .Validate(o => o.StepTimeout > TimeSpan.Zero && o.CompensationTimeout > TimeSpan.Zero, "Fulfillment timeouts must be positive.")
+    .Validate(o => o.HistoryRetention > TimeSpan.Zero, "Fulfillment:HistoryRetention must be positive.");
 builder.Services.AddSingleton<FulfillmentStarter>();
 builder.Services.AddSingleton<ReplyRelay>();
 

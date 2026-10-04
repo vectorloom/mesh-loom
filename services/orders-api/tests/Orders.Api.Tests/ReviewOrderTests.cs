@@ -40,7 +40,7 @@ public class ReviewOrderTests(OrdersApiFixture fixture)
         var orderPlaced = envelope.RootElement.GetProperty("message");
         Assert.Equal(flagged.OrderId, orderPlaced.GetProperty("orderId").GetGuid());
         Assert.False(orderPlaced.GetProperty("requiresReview").GetBoolean());
-        Assert.Equal(TestOrderData.PaymentMethodToken, orderPlaced.GetProperty("paymentMethodToken").GetString());
+        Assert.DoesNotContain(TestOrderData.PaymentMethodToken, message.Body.ToString()); // fetched just in time (Milestone 4b)
 
         // Event Grid announces it too: "under review" at creation, "received" on approval.
         var id = flagged.OrderId.ToString();

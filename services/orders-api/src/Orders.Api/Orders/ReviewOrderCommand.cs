@@ -88,7 +88,7 @@ public class ReviewOrderCommandHandler(
                     order.CustomerId,
                     order.TotalAmount,
                     order.Lines.Select(line => new OrderPlacedLineItem(line.ProductId, line.Quantity, line.UnitPrice)).ToList(),
-                    order.PaymentMethodToken,
+                    PaymentMethodToken: null, // fetched just in time by Workers.Payment (Milestone 4b)
                     order.RecipientName,
                     order.ShippingAddress,
                     RequiresReview: false),

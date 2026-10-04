@@ -14,22 +14,31 @@ namespace Workers.Payment.Tests;
 /// <summary>
 /// The worker's real registrations (AddPaymentWorker: typed client, key handler, standard
 /// resilience pipeline; both consumer definitions: dead-letter alert filter, delayed redelivery,
-/// retry, in-memory outbox) on MassTransit's in-memory test harness, with the gateway replaced by
-/// a <see cref="StubApiHandler"/> at the primary-handler level, so every layer above the socket is
+/// retry, in-memory outbox) on MassTransit's in-memory test harness, with the gateway and
+/// Orders.Api replaced by <see cref="StubApiHandler"/>s at the primary-handler level, so every layer above the socket is
 /// the production code. Resilience and redelivery settings are shrunk
 /// (<see cref="WorkerTestSettings"/>) so failure tests run fast.
 /// </summary>
 public sealed class WorkerTestHost : IAsyncDisposable
 {
-    private WorkerTestHost(ServiceProvider provider, StubApiHandler paymentGateway, CapturingLoggerProvider logs)
+    /// <summary>The token Orders.Api's stub serves for every order unless a test overrides
+    /// <see cref="OrdersApi"/>'s response.</summary>
+    public const string PaymentMethodToken = "pm_test_visa_4242424242424242";
+
+    private WorkerTestHost(ServiceProvider provider, StubApiHandler paymentGateway, StubApiHandler ordersApi, CapturingLoggerProvider logs)
     {
         Provider = provider;
         Harness = provider.GetRequiredService<ITestHarness>();
         PaymentGateway = paymentGateway;
+        OrdersApi = ordersApi;
         Logs = logs;
     }
 
     public StubApiHandler PaymentGateway { get; }
+
+    /// <summary>Orders.Api, for the just-in-time payment-method fetch (Milestone 4b). By default it
+    /// answers every GET .../payment-method with <see cref="PaymentMethodToken"/>.</summary>
+    public StubApiHandler OrdersApi { get; }
 
     public CapturingLoggerProvider Logs { get; }
 
@@ -43,12 +52,21 @@ public sealed class WorkerTestHost : IAsyncDisposable
         Action<IConsumerConfigurator<ChargePaymentConsumer>>? configureConsumer = null)
     {
         var paymentGateway = new StubApiHandler();
+        var ordersApi = new StubApiHandler
+        {
+            Respond = (request, _, _) =>
+            {
+                var orderId = Guid.Parse(request.Path.Split('/')[^2]);
+                return Task.FromResult(StubApiHandler.Json(System.Net.HttpStatusCode.OK, new Orders.Contracts.PaymentMethodResponse(orderId, PaymentMethodToken)));
+            },
+        };
         var logs = new CapturingLoggerProvider();
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(WorkerTestSettings.Configuration(new Dictionary<string, string?>
             {
                 ["PaymentGateway:BaseUrl"] = "http://fake-payment-gateway",
+                ["OrdersApi:BaseUrl"] = "http://orders-api",
             }))
             .Build();
 
@@ -58,6 +76,7 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
         services.AddPaymentWorker(configuration);
         services.AddHttpClient<PaymentGatewayClient>().ConfigurePrimaryHttpMessageHandler(() => paymentGateway);
+        services.AddHttpClient<OrdersApiClient>().ConfigurePrimaryHttpMessageHandler(() => ordersApi);
 
         services.AddMassTransitTestHarness(x =>
         {
@@ -66,7 +85,7 @@ public sealed class WorkerTestHost : IAsyncDisposable
             x.AddConsumer<RefundPaymentConsumer, RefundPaymentConsumerDefinition>();
         });
 
-        var host = new WorkerTestHost(services.BuildServiceProvider(validateScopes: true), paymentGateway, logs);
+        var host = new WorkerTestHost(services.BuildServiceProvider(validateScopes: true), paymentGateway, ordersApi, logs);
         await host.Harness.Start();
         return host;
     }

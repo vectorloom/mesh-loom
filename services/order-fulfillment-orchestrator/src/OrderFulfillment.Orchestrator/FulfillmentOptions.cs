@@ -30,5 +30,9 @@ public sealed class FulfillmentOptions
 
     public TimeSpan? ShipmentTimeout { get; set; }
 
+    /// <summary>How long a finished saga's history is kept before the hourly purge removes it
+    /// (Milestone 4b; <see cref="SagaHistoryPurge"/>).</summary>
+    public TimeSpan HistoryRetention { get; set; } = TimeSpan.FromDays(7);
+
     public SagaTimeouts ToTimeouts() => new(StepTimeout, CompensationTimeout, InventoryTimeout, PaymentTimeout, ShipmentTimeout);
 }
