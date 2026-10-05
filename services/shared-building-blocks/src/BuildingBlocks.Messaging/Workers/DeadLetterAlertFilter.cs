@@ -1,3 +1,4 @@
+using BuildingBlocks.Observability;
 using MassTransit;
 using Microsoft.Extensions.Logging;
 
@@ -18,6 +19,10 @@ namespace BuildingBlocks.Messaging.Workers;
 /// lost lock mid-message. After that many deliveries Service Bus dead-letters natively, and the
 /// DeliveryCount on this event shows how close a message got.
 /// </para>
+/// <para>
+/// Milestone 6: being the outermost filter that knows the OrderId, it also tags MassTransit's
+/// consume span with order.id, for every worker consumer.
+/// </para>
 /// </summary>
 public sealed class DeadLetterAlertFilter(
     ILogger logger,
@@ -27,6 +32,11 @@ public sealed class DeadLetterAlertFilter(
 {
     public async Task Send(ConsumeContext context, IPipe<ConsumeContext> next)
     {
+        if ((orderIdOf(context) ?? context.CorrelationId) is { } orderId)
+        {
+            MeshLoomTelemetry.TagOrder(orderId);
+        }
+
         try
         {
             await next.Send(context);

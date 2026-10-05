@@ -295,6 +295,10 @@ namespace Orders.Infrastructure.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("TraceParent")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
                     b.HasKey("EventId");
 
                     b.HasIndex("DispatchedAtUtc");

@@ -227,14 +227,15 @@ var apiVersionSet = app.NewApiVersionSet()
     .Build();
 
 var v1 = app.MapGroup("/v1").WithApiVersionSet(apiVersionSet);
-v1.MapOrderEndpoints().RequireAuthorization("PartnerApi");
+v1.MapOrderEndpoints().RequireAuthorization("PartnerApi").WithOrderTelemetryFromRoute();
 
 // Mapped off app, not nested under v1: MapOrderEndpoints returns the v1 group itself, so the
 // "PartnerApi" requirement above applies to everything under v1 -- workers have no partner token.
 app.MapGroup("/v1/internal")
     .WithApiVersionSet(apiVersionSet)
     .MapInternalOrderEndpoints()
-    .RequireAuthorization(InternalServiceAuthDefaults.PolicyName);
+    .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
+    .WithOrderTelemetryFromRoute();
 
 if (app.Environment.IsDevelopment())
 {

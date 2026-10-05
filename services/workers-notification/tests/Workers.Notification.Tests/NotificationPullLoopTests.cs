@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using MeshLoom.Testing;
 using MeshLoom.Testing.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -250,6 +252,57 @@ public sealed class NotificationPullLoopTests : IAsyncDisposable
         }
 
         _loggerFactory?.Dispose();
+    }
+
+    /// <summary>Milestone 6: the event's CloudEvents traceparent (set by Orders.Api's outbox
+    /// dispatcher to its publish span) is the parent of the handling span, so the notification is
+    /// part of the order's trace; the span carries the order's id.</summary>
+    [Fact]
+    public async Task AnEventsTraceparent_IsContinued_WhileItIsHandled()
+    {
+        using var listening = new ActivityCapture("MeshLoom");
+        var publishTrace = ActivityTraceId.CreateRandom();
+        var publishSpan = ActivitySpanId.CreateRandom();
+        var orderId = Guid.NewGuid();
+        var cloudEvent = TestEvents.OrderPlaced(orderId: orderId);
+        cloudEvent.ExtensionAttributes["traceparent"] = $"00-{publishTrace}-{publishSpan}-01";
+        ActivityTraceId? notifiedIn = null;
+        _notifier.Behavior = (_, _) =>
+        {
+            notifiedIn = Activity.Current?.TraceId;
+            return Task.CompletedTask;
+        };
+        Source.Enqueue(cloudEvent);
+
+        await StartAsync();
+        await WaitUntilAsync(() => Source.Acknowledged.Count == 1);
+
+        Assert.Equal(publishTrace, notifiedIn);
+        var handled = Assert.Single(listening.Stopped, span => span.Kind == ActivityKind.Consumer);
+        Assert.Equal(publishSpan, handled.ParentSpanId);
+        Assert.Equal(orderId.ToString(), handled.GetTagItem("order.id"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-a-traceparent")]
+    public async Task AnEventWithoutUsableTraceContext_IsStillHandled_InATraceOfItsOwn(string? traceParent)
+    {
+        using var listening = new ActivityCapture("MeshLoom");
+        var cloudEvent = TestEvents.OrderPlaced();
+        if (traceParent is not null)
+        {
+            cloudEvent.ExtensionAttributes["traceparent"] = traceParent;
+        }
+
+        Source.Enqueue(cloudEvent);
+
+        await StartAsync();
+        await WaitUntilAsync(() => Source.Acknowledged.Count == 1);
+
+        Assert.Single(_notifier.Calls);
+        var handled = Assert.Single(listening.Stopped, span => span.Kind == ActivityKind.Consumer);
+        Assert.Equal(default, handled.ParentSpanId);
     }
 
     private async Task StartAsync()

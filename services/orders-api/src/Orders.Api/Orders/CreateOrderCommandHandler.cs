@@ -1,3 +1,4 @@
+using BuildingBlocks.Observability;
 using Integration.EventBus.Events;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -45,6 +46,9 @@ public class CreateOrderCommandHandler(
             }).ToList(),
         };
         order.TotalAmount = order.Lines.Sum(line => line.Quantity * line.UnitPrice);
+
+        // From here the order has its id: on the request span (order.id) and on every log line.
+        using var orderScope = logger.BeginOrderScope(order.Id);
 
         var fraudCheckResult = fraudCheck.Evaluate(order.ToFraudCheckInput(isFirstOrder));
         if (fraudCheckResult.RequiresReview)

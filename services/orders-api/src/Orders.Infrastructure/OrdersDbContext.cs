@@ -54,6 +54,8 @@ public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbCont
             message.HasKey(m => m.EventId);
             message.Property(m => m.EventType).HasMaxLength(200).IsRequired();
             message.Property(m => m.Subject).HasMaxLength(200);
+            // "00-<32 hex>-<16 hex>-<2 hex>" is 55 characters; room for a future version.
+            message.Property(m => m.TraceParent).HasMaxLength(128);
             message.Property(m => m.PayloadJson).IsRequired();
             message.HasIndex(m => m.DispatchedAtUtc);
         });

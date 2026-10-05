@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using BuildingBlocks.Observability;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Storefront.Web.Cart;
@@ -96,6 +97,7 @@ public sealed class OrdersApiController(OrdersApiClient orders) : ControllerBase
     [HttpGet("{orderId:guid}")]
     public async Task<OrderView> Get(Guid orderId, CancellationToken cancellationToken)
     {
+        MeshLoomTelemetry.TagOrder(orderId);
         var order = await orders.GetOrderAsync(orderId, cancellationToken);
         if (order is null || order.CustomerId != User.CustomerId())
         {

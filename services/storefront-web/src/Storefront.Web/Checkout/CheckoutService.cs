@@ -1,3 +1,4 @@
+using BuildingBlocks.Observability;
 using FluentValidation;
 using Orders.Contracts;
 using Storefront.Web.Api;
@@ -75,6 +76,7 @@ public sealed class CheckoutService(
             new ShippingDetails(request.Shipping!.RecipientName!.Trim(), request.Shipping.Address!.Trim()));
 
         var order = await orders.CreateOrderAsync(orderRequest, cancellationToken);
+        MeshLoomTelemetry.TagOrder(order.OrderId);
         await cart.ClearAsync(cancellationToken);
 
         logger.LogInformation(

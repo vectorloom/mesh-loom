@@ -1,3 +1,4 @@
+using BuildingBlocks.Observability;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Storefront.Web.Api;
@@ -34,6 +35,7 @@ public sealed class StorePagesController(OrdersApiClient orders, InventoryApiCli
     [HttpGet("/orders/{orderId:guid}")]
     public async Task<IActionResult> Order(Guid orderId, CancellationToken cancellationToken)
     {
+        MeshLoomTelemetry.TagOrder(orderId);
         var order = await orders.GetOrderAsync(orderId, cancellationToken);
         if (order is null || order.CustomerId != User.CustomerId())
         {

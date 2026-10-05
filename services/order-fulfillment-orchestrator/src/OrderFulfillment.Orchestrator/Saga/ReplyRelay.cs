@@ -1,3 +1,4 @@
+using BuildingBlocks.Observability;
 using Integration.EventBus.Replies;
 using Microsoft.DurableTask.Client;
 using Microsoft.Extensions.Logging;
@@ -36,6 +37,10 @@ public sealed class ReplyRelay(ILogger<ReplyRelay> logger)
     /// <returns>True if the event was raised, false if the reply was dropped.</returns>
     public async Task<bool> RelayAsync(IOrchestrationGateway gateway, ReceivedEnvelope envelope, CancellationToken cancellationToken)
     {
+        // Raising the event under the reply's trace keeps the round trip (command, worker, reply)
+        // in the order's trace: the reply carries the trace of the command it answers.
+        using var trace = MessageTrace.ContinueIfDetached(envelope, "RelayFulfillmentReply");
+
         // Thrown for anything that isn't a reply, so it is retried and then dead-lettered where
         // it can be inspected.
         var type = ReplyTypes.FirstOrDefault(t => envelope.MessageTypes.Contains(MassTransitEnvelope.MessageTypeOf(t)))
@@ -44,7 +49,7 @@ public sealed class ReplyRelay(ILogger<ReplyRelay> logger)
         var (eventName, payload) = SagaEvents.ToEvent(reply);
         var instanceId = reply.OrderId.ToString();
 
-        using var scope = logger.BeginScope(new Dictionary<string, object?> { ["OrderId"] = reply.OrderId });
+        using var scope = logger.BeginOrderScope(reply.OrderId);
 
         var status = await gateway.GetStatusAsync(instanceId, cancellationToken);
         if (status is null or OrchestrationRuntimeStatus.Completed or OrchestrationRuntimeStatus.Failed or OrchestrationRuntimeStatus.Terminated)

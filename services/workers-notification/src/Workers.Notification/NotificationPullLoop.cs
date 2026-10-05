@@ -113,10 +113,12 @@ public sealed class NotificationPullLoop(
                 continue;
             }
 
+            var orderId = OrderIdFromSubject(received.Event.Subject);
+            using var span = NotificationTrace.StartProcessActivity(received.Event, orderId);
             using var scope = logger.BeginScope(new Dictionary<string, object?>
             {
                 ["CloudEventId"] = received.Event.Id,
-                ["OrderId"] = OrderIdFromSubject(received.Event.Subject),
+                ["OrderId"] = orderId,
             });
 
             Outcome outcome;

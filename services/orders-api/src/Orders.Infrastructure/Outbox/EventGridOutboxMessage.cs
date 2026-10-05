@@ -27,4 +27,12 @@ public class EventGridOutboxMessage
     public DateTimeOffset OccurredAtUtc { get; set; }
 
     public DateTimeOffset? DispatchedAtUtc { get; set; }
+
+    /// <summary>
+    /// Milestone 6: the W3C trace context (traceparent) of the request that wrote the row, so the
+    /// publish, which the dispatcher does later from a background loop, continues the order's
+    /// trace instead of starting its own. Trace context only: no payload, nothing about the order.
+    /// Null on rows written outside any trace, and on rows written before Milestone 6.
+    /// </summary>
+    public string? TraceParent { get; set; }
 }

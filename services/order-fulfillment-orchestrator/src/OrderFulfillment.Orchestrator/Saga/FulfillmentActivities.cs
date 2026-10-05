@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using BuildingBlocks.Observability;
 using Integration.EventBus.Commands;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
@@ -13,6 +15,12 @@ namespace OrderFulfillment.Orchestrator.Saga;
 /// the step's reply timeout (Milestone 4b); compensations don't expire. A retried activity therefore re-sends an
 /// identical command, and the worker's own idempotency (keyed by OrderId) makes the repeat
 /// harmless.
+/// <para>
+/// Telemetry (Milestone 6): each activity runs in the Durable host's activity span, in the
+/// order's trace. A send gets a producer span of its own, which the command carries as its trace
+/// context, so the worker's consume (and its reply) continue the order's trace. Spans and logs
+/// carry the OrderId. None of this is in the orchestrator function, which must stay deterministic.
+/// </para>
 /// </summary>
 public sealed class FulfillmentActivities(
     ICommandSender commandSender,
@@ -76,13 +84,27 @@ public sealed class FulfillmentActivities(
         SendAsync(CancelShipment.QueueName, new CancelShipment(CommandIds.For<CancelShipment>(orderId), orderId), orderId, timeToLive: null, cancellationToken);
 
     [Function(UpdateOrderStatus)]
-    public Task<bool> UpdateOrderStatusAsync([ActivityTrigger] OrderStatusChange change, CancellationToken cancellationToken) =>
-        ordersApi.UpdateStatusAsync(change, cancellationToken);
+    public async Task<bool> UpdateOrderStatusAsync([ActivityTrigger] OrderStatusChange change, CancellationToken cancellationToken)
+    {
+        using var scope = logger.BeginOrderScope(change.OrderId);
+        Activity.Current?.SetTag("order.status", change.Status);
+        return await ordersApi.UpdateStatusAsync(change, cancellationToken);
+    }
 
     private async Task SendAsync<T>(string queueName, T command, Guid orderId, TimeSpan? timeToLive, CancellationToken cancellationToken)
         where T : Integration.EventBus.IIntegrationCommand
     {
-        await commandSender.SendAsync(queueName, command, orderId, timeToLive, cancellationToken);
+        using var scope = logger.BeginOrderScope(orderId);
+        using (var send = MeshLoomTelemetry.ActivitySource.StartActivity($"{queueName} send", ActivityKind.Producer))
+        {
+            send?.SetTag("messaging.system", "servicebus");
+            send?.SetTag("messaging.operation.type", "send");
+            send?.SetTag("messaging.destination.name", queueName);
+            send?.SetTag("messaging.message.id", command.CommandId.ToString());
+            send?.SetTag("meshloom.command", typeof(T).Name);
+            send?.SetTag(MeshLoomTelemetry.OrderIdTag, orderId.ToString());
+            await commandSender.SendAsync(queueName, command, orderId, timeToLive, cancellationToken);
+        }
 
         // Never the command itself: ChargePayment carries the payment token.
         logger.LogInformation(

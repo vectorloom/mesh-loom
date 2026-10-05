@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using Azure.Messaging;
 using Azure.Messaging.EventGrid.Namespaces;
 using Integration.EventBus.EventGrid;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -24,25 +26,69 @@ namespace Orders.Infrastructure.Outbox;
 public class EventGridOutboxDispatcher(
     IServiceScopeFactory scopeFactory,
     EventGridSenderClient senderClient,
+    IConfiguration configuration,
     ILogger<EventGridOutboxDispatcher> logger) : BackgroundService
 {
     /// <summary>The CloudEvent source of everything Orders.Api publishes.</summary>
     public const string Source = "/services/orders-api";
+
+    /// <summary>The CloudEvents distributed-tracing extension attribute (W3C traceparent).</summary>
+    public const string TraceParentAttribute = "traceparent";
+
+    /// <summary>Milestone 6: the publish spans. Every host listens to "MeshLoom.*".</summary>
+    public static readonly ActivitySource ActivitySource = new("MeshLoom.Orders.EventGrid");
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// The CloudEvent for an outbox row: id = the integration event's EventId (stable across
     /// re-sends, so subscribers can deduplicate), the versioned type and "orders/{OrderId}" subject
-    /// from the notification, and its JSON data as application/json.
+    /// from the notification, and its JSON data as application/json. With
+    /// <paramref name="traceParent"/>, the "traceparent" extension (Milestone 6) carries the trace
+    /// context to subscribers: trace context only, the data stays the minimized notification.
     /// </summary>
-    public static CloudEvent ToCloudEvent(EventGridNotification notification) =>
-        new(Source, notification.Type, BinaryData.FromString(notification.DataJson), "application/json", CloudEventDataFormat.Json)
+    public static CloudEvent ToCloudEvent(EventGridNotification notification, string? traceParent = null)
+    {
+        var cloudEvent = new CloudEvent(Source, notification.Type, BinaryData.FromString(notification.DataJson), "application/json", CloudEventDataFormat.Json)
         {
             Id = notification.EventId.ToString(),
             Subject = notification.Subject,
             Time = notification.OccurredAtUtc,
         };
+
+        if (traceParent is not null)
+        {
+            cloudEvent.ExtensionAttributes[TraceParentAttribute] = traceParent;
+        }
+
+        return cloudEvent;
+    }
+
+    /// <summary>
+    /// The publish span for one outbox row: a producer span whose parent is the trace context the
+    /// row captured when the order was written, so the publish is part of the order's trace even
+    /// though it happens later, on a background loop. A row without one (or with an unreadable
+    /// one) gets a trace of its own; nothing fails.
+    /// </summary>
+    public static Activity? StartPublishActivity(EventGridOutboxMessage message, string topic)
+    {
+        var parent = ActivityContext.TryParse(message.TraceParent, null, isRemote: true, out var context) ? context : default;
+        var activity = ActivitySource.StartActivity($"{topic} publish", ActivityKind.Producer, parent);
+        if (activity is not null)
+        {
+            activity.SetTag("messaging.system", "eventgrid");
+            activity.SetTag("messaging.operation.type", "send");
+            activity.SetTag("messaging.destination.name", topic);
+            activity.SetTag("messaging.message.id", message.EventId.ToString());
+            activity.SetTag("cloudevents.event_type", message.EventType);
+            if (message.Subject is { } subject && subject.StartsWith("orders/", StringComparison.Ordinal))
+            {
+                activity.SetTag("order.id", subject["orders/".Length..]);
+            }
+        }
+
+        return activity;
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -92,13 +138,18 @@ public class EventGridOutboxDispatcher(
                 ? EventGridEventTypeRegistry.FromLegacyRow(message)
                 : new EventGridNotification(message.EventId, message.EventType, message.Subject, message.OccurredAtUtc, message.PayloadJson);
 
+            using var publish = StartPublishActivity(message, configuration["EventGrid:TopicName"] ?? "eventgrid");
             try
             {
-                await senderClient.SendAsync(ToCloudEvent(notification), cancellationToken);
+                // The publish span's own id, so a subscriber's span is its child; without a
+                // listener there is no span, and the row's captured context is passed on as is.
+                var traceParent = publish is { IdFormat: ActivityIdFormat.W3C } ? publish.Id : message.TraceParent;
+                await senderClient.SendAsync(ToCloudEvent(notification, traceParent), cancellationToken);
                 message.DispatchedAtUtc = DateTimeOffset.UtcNow;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                publish?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
                 logger.LogWarning(ex, "Failed to dispatch Event Grid outbox message {EventId}; will retry.", message.EventId);
                 // DispatchedAtUtc stays null -- the next poll cycle retries this row.
             }

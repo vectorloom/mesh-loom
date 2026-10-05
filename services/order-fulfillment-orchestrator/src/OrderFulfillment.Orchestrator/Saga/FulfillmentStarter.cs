@@ -1,3 +1,4 @@
+using BuildingBlocks.Observability;
 using Integration.EventBus.Events;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -36,6 +37,10 @@ public sealed class FulfillmentStarter(IOptions<FulfillmentOptions> options, ILo
 {
     public async Task<StartDecision> StartAsync(IOrchestrationGateway gateway, ReceivedEnvelope envelope, CancellationToken cancellationToken)
     {
+        // The orchestration must be a child of the OrderPlaced message's trace: the Durable client
+        // takes Activity.Current as the new instance's parent when it schedules it.
+        using var trace = MessageTrace.ContinueIfDetached(envelope, "StartFulfillment");
+
         if (!envelope.Is<OrderPlaced>())
         {
             if (envelope.Is<OrderCancelled>())
@@ -49,7 +54,7 @@ public sealed class FulfillmentStarter(IOptions<FulfillmentOptions> options, ILo
         }
 
         var order = envelope.MessageAs<OrderPlaced>();
-        using var scope = logger.BeginScope(new Dictionary<string, object?> { ["OrderId"] = order.OrderId });
+        using var scope = logger.BeginOrderScope(order.OrderId);
 
         if (order.RequiresReview)
         {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Azure.Messaging.ServiceBus;
@@ -17,10 +18,24 @@ namespace OrderFulfillment.Orchestrator.Messaging;
 /// MassTransitEnvelopeCompatibilityTests pin both directions against a real MassTransit 8 bus on
 /// the pinned Service Bus emulator (docs/architecture.md section 2c).
 /// </para>
+/// <para>
+/// Trace context (Milestone 6): written where MassTransit writes it and reads it, the native
+/// <see cref="DiagnosticIdProperty"/> application property (and <see cref="MassTransitActivityIdProperty"/>,
+/// as an application property and in the envelope's headers, as MassTransit also does). Envelope
+/// headers alone are ignored by MassTransit's consumers (docs/architecture.md section 2d).
+/// </para>
 /// </summary>
 public static class MassTransitEnvelope
 {
     public const string ContentType = "application/vnd.masstransit+json";
+
+    /// <summary>The native application property MassTransit's Service Bus transport and the
+    /// Functions Service Bus trigger both read the parent trace context from (W3C traceparent
+    /// format).</summary>
+    public const string DiagnosticIdProperty = "Diagnostic-Id";
+
+    /// <summary>MassTransit's own copy of the same value.</summary>
+    public const string MassTransitActivityIdProperty = "MT-Activity-Id";
 
     /// <summary>The same options MassTransit's System.Text.Json serializer uses for the inner
     /// message: camelCase on write, case-insensitive on read.</summary>
@@ -36,7 +51,8 @@ public static class MassTransitEnvelope
     /// A Service Bus message carrying <paramref name="message"/> in a MassTransit envelope,
     /// addressed to <paramref name="queueName"/>. CorrelationId is set on both the envelope and the
     /// native message; the MessageId is the envelope's, so a deterministic id gives a re-sent
-    /// command the same identity.
+    /// command the same identity. The current activity, if any, is written as the message's trace
+    /// context, so whoever consumes it continues this trace.
     /// </summary>
     public static ServiceBusMessage Create<T>(
         T message,
@@ -63,12 +79,24 @@ public static class MassTransitEnvelope
             ["headers"] = new JsonObject(),
         };
 
+        var traceParent = Activity.Current is { IdFormat: ActivityIdFormat.W3C } current ? current.Id : null;
+        if (traceParent is not null)
+        {
+            envelope["headers"]![MassTransitActivityIdProperty] = traceParent;
+        }
+
         var serviceBusMessage = new ServiceBusMessage(BinaryData.FromString(envelope.ToJsonString()))
         {
             ContentType = ContentType,
             MessageId = messageId.ToString(),
             CorrelationId = correlationId.ToString(),
         };
+
+        if (traceParent is not null)
+        {
+            serviceBusMessage.ApplicationProperties[DiagnosticIdProperty] = traceParent;
+            serviceBusMessage.ApplicationProperties[MassTransitActivityIdProperty] = traceParent;
+        }
 
         if (timeToLive is { } ttl)
         {
@@ -83,8 +111,22 @@ public static class MassTransitEnvelope
         return serviceBusMessage;
     }
 
-    /// <summary>Parses an envelope MassTransit (or <see cref="Create{T}"/>) wrote. Throws
-    /// <see cref="InvalidEnvelopeException"/> for anything that isn't one.</summary>
+    /// <summary>
+    /// Parses a received message's envelope, with the trace context it carries: the
+    /// <see cref="DiagnosticIdProperty"/> application property, else <see cref="MassTransitActivityIdProperty"/>,
+    /// else the envelope header of that name. Throws <see cref="InvalidEnvelopeException"/> for
+    /// anything that isn't an envelope.
+    /// </summary>
+    public static ReceivedEnvelope Read(ServiceBusReceivedMessage message)
+    {
+        var envelope = Read(message.Body);
+        var traceParent = PropertyString(message, DiagnosticIdProperty) ?? PropertyString(message, MassTransitActivityIdProperty) ?? envelope.TraceParent;
+        return envelope with { TraceParent = traceParent };
+    }
+
+    /// <summary>Parses an envelope MassTransit (or <see cref="Create{T}"/>) wrote; its trace context
+    /// only from the envelope's headers. Throws <see cref="InvalidEnvelopeException"/> for anything
+    /// that isn't one.</summary>
     public static ReceivedEnvelope Read(BinaryData body)
     {
         JsonElement root;
@@ -104,12 +146,23 @@ public static class MassTransitEnvelope
             throw new InvalidEnvelopeException("The message body is not a MassTransit envelope (no messageType array or message object).");
         }
 
+        string? headerTraceParent = root.TryGetProperty("headers", out var headers)
+            && headers.ValueKind == JsonValueKind.Object
+            && headers.TryGetProperty(MassTransitActivityIdProperty, out var activityId)
+            && activityId.ValueKind == JsonValueKind.String
+                ? activityId.GetString()
+                : null;
+
         return new ReceivedEnvelope(
             types.EnumerateArray().Select(t => t.GetString()).OfType<string>().ToList(),
             GuidOrNull(root, "messageId"),
             GuidOrNull(root, "correlationId"),
-            message.Clone());
+            message.Clone(),
+            headerTraceParent);
     }
+
+    private static string? PropertyString(ServiceBusReceivedMessage message, string name) =>
+        message.ApplicationProperties.TryGetValue(name, out var value) && value is string text && !string.IsNullOrWhiteSpace(text) ? text : null;
 
     private static Guid? GuidOrNull(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && Guid.TryParse(value.GetString(), out var id)
@@ -118,12 +171,18 @@ public static class MassTransitEnvelope
 }
 
 /// <param name="MessageTypes">MassTransit lists the concrete type first, then its interfaces.</param>
+/// <param name="TraceParent">The trace context the message carried (W3C traceparent), if any.</param>
 public sealed record ReceivedEnvelope(
     IReadOnlyList<string> MessageTypes,
     Guid? MessageId,
     Guid? CorrelationId,
-    JsonElement Message)
+    JsonElement Message,
+    string? TraceParent = null)
 {
+    /// <summary><see cref="TraceParent"/> parsed; null when there is none or it isn't valid.</summary>
+    public ActivityContext? TraceContext =>
+        ActivityContext.TryParse(TraceParent, null, isRemote: true, out var context) ? context : null;
+
     public bool Is<T>() => MessageTypes.Contains(MassTransitEnvelope.MessageTypeOf<T>());
 
     /// <summary>The inner message as <typeparamref name="T"/>. Throws
