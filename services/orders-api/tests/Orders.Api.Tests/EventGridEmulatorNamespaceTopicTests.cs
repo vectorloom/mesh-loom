@@ -180,6 +180,32 @@ public class EventGridEmulatorNamespaceTopicTests(OrdersApiFixture fixture)
         Assert.Equal("readiness-probe", Assert.Single(result.FailedLockTokens).LockToken);
     }
 
+    /// <summary>
+    /// Milestone 6 probe (docs/architecture.md section 2d): the W3C trace context travels as the
+    /// CloudEvents distributed-tracing extension ("traceparent", "tracestate"), and the emulator
+    /// keeps both attributes on the pulled event and on the pushed copy. Orders.Api's dispatcher
+    /// sets them and Workers.Notification continues the trace from them.
+    /// </summary>
+    [Fact]
+    public async Task TraceparentExtension_SurvivesPullAndPush()
+    {
+        var sent = NewEvent("traced");
+        var traceParent = $"00-{System.Diagnostics.ActivityTraceId.CreateRandom()}-{System.Diagnostics.ActivitySpanId.CreateRandom()}-01";
+        sent.ExtensionAttributes["traceparent"] = traceParent;
+        sent.ExtensionAttributes["tracestate"] = "meshloom=probe";
+        await Sender.SendAsync(sent);
+
+        var received = await ReceiveAsync(Receiver, sent.Id);
+        Assert.Equal(traceParent, received.Event.ExtensionAttributes["traceparent"]);
+        Assert.Equal("meshloom=probe", received.Event.ExtensionAttributes["tracestate"]);
+        await AcknowledgeAsync(received);
+
+        var pushed = await fixture.WebhookReceiver.WaitForEventIdAsync(sent.Id, TimeSpan.FromSeconds(30));
+        Assert.NotNull(pushed);
+        Assert.Equal(traceParent, pushed.Value.Event.ExtensionAttributes["traceparent"]);
+        Assert.Equal("meshloom=probe", pushed.Value.Event.ExtensionAttributes["tracestate"]);
+    }
+
     private static CloudEvent NewEvent(string tag) =>
         new("/tests/emulator-probe", "MeshLoom.Tests.EmulatorProbe.v1", new { Tag = tag })
         {

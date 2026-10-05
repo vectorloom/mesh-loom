@@ -40,6 +40,8 @@
   <ItemGroup>
     <!-- Pinned container image tags, shared with the other services' fixtures. -->
     <Compile Include="..\..\..\shared-building-blocks\tests\TestImages.cs" Link="TestImages.cs" />
+    <!-- Makes libraries (MassTransit) create their spans in tests, without an OpenTelemetry pipeline. -->
+    <Compile Include="..\..\..\shared-building-blocks\tests\ActivityCapture.cs" Link="ActivityCapture.cs" />
     <!-- The capturing logger the worker tests share. -->
     <Compile Include="..\..\..\shared-building-blocks\tests\WorkerTestSupport.cs" Link="WorkerTestSupport.cs" />
     <!-- The E2E opt-in attribute and the cross-process E2E lock, shared with Storefront.Web.Tests. -->

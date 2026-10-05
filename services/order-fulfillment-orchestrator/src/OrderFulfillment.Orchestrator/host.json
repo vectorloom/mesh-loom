@@ -6,7 +6,11 @@
             "routePrefix": ""
         },
         "durableTask": {
-            "hubName": "OrderFulfillment"
+            "hubName": "OrderFulfillment",
+            "tracing": {
+                "distributedTracingEnabled": true,
+                "version": "V2"
+            }
         }
     }
 }

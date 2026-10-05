@@ -241,6 +241,55 @@ curl -s "http://localhost:5111/runtime/webhooks/durabletask/instances/<instanceI
 
 ---
 
+## 2d. Observability against the local stack: what actually works (Milestone 6)
+
+Probed before the shared observability building block was written, the same way as 2a to 2c: by hand against the compose stack (a temporary OpenTelemetry setup in the orchestrator listening to every ActivitySource, exporting to Seq), and with exploratory Testcontainers tests that became the guards named below. Everything here is on the pinned images and packages: Service Bus emulator 2.0.1, Event Grid emulator 0.6.37, Azurite 3.37.0, the Functions host `4.1055.150-0`, `Microsoft.Azure.Functions.Worker.Extensions.DurableTask` 1.19.2 (Durable Task SDK 1.24.1), MassTransit 8.5.10, OpenTelemetry .NET 1.18.0, Seq `2026.1.17182` and the Aspire dashboard `13.6.0` (both pinned in Milestone 6 part 0; they had run on `:latest`).
+
+**Durable Functions joins the caller's trace on the isolated worker. Nothing was downgraded.** Microsoft Learn's diagnostics page (updated 2026-08-14) documents Distributed Tracing V2 for .NET isolated from `…Extensions.DurableTask` 1.4.0, switched on in `host.json`:
+
+```json
+"durableTask": { "tracing": { "distributedTracingEnabled": true, "version": "V2" } }
+```
+
+The page only describes Application Insights, so OTLP was checked by hand. With that setting, `telemetryMode: OpenTelemetry` (already in `host.json`) and `OTEL_EXPORTER_OTLP_ENDPOINT`/`OTEL_EXPORTER_OTLP_PROTOCOL` on the container, one order produced **one trace** for the whole saga, from the `StartFulfillment` trigger down:
+
+```
+ServiceBusProcessor.ProcessMessage            Consumer  (Functions host)   <- order-placed-trigger
+  function StartFulfillment                   Internal  (worker)
+    create_orchestration:OrderFulfillmentOrchestrator  Producer (worker, then the host)
+      orchestration:OrderFulfillmentOrchestrator       Server   (host, one span for the whole instance)
+        activity:SendReserveInventory                  Client -> Server (host) -> function SendReserveInventory (worker)
+        activity:UpdateOrderStatus                     ...      -> function UpdateOrderStatus -> PUT orders-api
+        activity:SendChargePayment, activity:SendArrangeShipment, ...
+        function OrderFulfillmentOrchestrator          Internal (worker, one per replay episode)
+```
+
+- The orchestration is parented by the trigger because the Durable client takes `Activity.Current` when it schedules the instance (`create_orchestration` is a child of the trigger's span). No code of ours is needed for that.
+- **The Functions host process exports its own spans** (the trigger's `ServiceBusProcessor.ProcessMessage`, `orchestration:`, `activity:`) only because the container has the OTLP variables. The host and the worker process share the container's environment, so one set of variables serves both. Without `OTEL_SERVICE_NAME` the host reports itself as `Microsoft.Azure.WebJobs.Script`, so compose sets it.
+- A replay doesn't repeat the `orchestration:` or `activity:` spans: there is one of each per logical step. The worker's own invocation span (`function OrderFulfillmentOrchestrator`) appears once per replay episode, because each episode is a real invocation of the function.
+- **The reply relay is a separate trace today.** `RelayFulfillmentReply` raised `orchestration_event:InventoryResult` in a trace of its own, because the replies carry no trace context yet (next point). The orchestration span itself stays in the trigger's trace across events and restarts.
+- *Not used:* the Durable Task Scheduler backend has its own dashboard; it wasn't needed for any of this.
+
+**Service Bus: the carrier is the native `Diagnostic-Id` application property.** Guards: `MassTransitEnvelopeCompatibilityTests` (`OrderFulfillment.Tests`, Testcontainers).
+
+| | What was found |
+|---|---|
+| MassTransit sends | The send span's W3C id (`00-<trace>-<span>-01`) in the `Diagnostic-Id` **and** `MT-Activity-Id` application properties, and `MT-Activity-Id` in the envelope's `headers`. No `traceparent` anywhere. MassTransit creates the span only when something listens to its `MassTransit` ActivitySource (the OpenTelemetry setup does). |
+| MassTransit consumes | Continues the trace in `Diagnostic-Id` or `MT-Activity-Id` **as application properties**. Trace context only in the envelope's `headers` (`MT-Activity-Id` or `traceparent`), or in a `traceparent` application property, is ignored: the consumer starts a new trace. |
+| The Functions Service Bus trigger | Restores the parent from `Diagnostic-Id` by itself: a message sent with a known `Diagnostic-Id` produced `ServiceBusProcessor.ProcessMessage` (host) as its child and `function StartFulfillment` under it. The functions don't need to extract anything. |
+| MassTransit's EF Core outbox (Orders.Api) | Keeps the trace. `outbox send` runs inside the request, `outbox process` and `order-placed-trigger send` later in the delivery service, all in the request's trace, and the delivered message's `Diagnostic-Id` carries the request's TraceId (`OutboxTraceContextTests`, Orders.Api.Tests). |
+
+So `MassTransitEnvelope.Create` must write `Diagnostic-Id` (and `MT-Activity-Id`, as MassTransit does) as application properties; the envelope's `headers` are not enough. Reading needs nothing on the trigger side, but the relay should still expose what the message carried, for its own logs and tests.
+
+**Event Grid: the CloudEvents `traceparent` extension survives.** The emulator keeps `traceparent` and `tracestate` extension attributes on the pulled event and on the pushed copy (`EventGridEmulatorNamespaceTopicTests.TraceparentExtension_SurvivesPullAndPush`). The Event Grid leg can therefore continue the order's trace locally; it stays best effort, since the outbox dispatcher sends from a background loop and the emulator loses events on a restart (2b).
+
+**The trace store for the E2E proof: Seq.** Seq `2026.1.17182` ingests OTLP traces over HTTP/protobuf at `/ingest/otlp/v1/traces` on its ingestion port (5341 inside compose), and its events API returns them by TraceId (`GET /api/events?filter=@TraceId = '<id>'`), each with `SpanId`, `ParentId`, `SpanKind`, `Start`, the span name as the message and the resource's `service.name`. Log events written by Serilog's Seq sink carry `@TraceId`/`@SpanId` whenever an activity is current (verified: Orders.Api's request logs have them), so one query finds both an order's spans and its log lines. The Aspire dashboard (an OTLP sink for people to look at; this image also exposes an MCP endpoint on 18891) wasn't needed as a query API, and no Jaeger was added.
+
+- **Signing in.** Reading Seq's API needs authentication (anonymous reads answer 401). The tests sign in as `admin` with `SEQ_ADMIN_PASSWORD` from `infra/.env`; no API key is created or committed. On a **fresh** volume that failed: a plain `SEQ_FIRSTRUN_ADMINPASSWORD` must be changed at the first login, and the API answered `401 "A password change is required"` (changing it to the same value is refused). Seq's documented alternative is a first-run password **hash**, which needs no change, so compose now derives `SEQ_FIRSTRUN_ADMINPASSWORDHASH` from `SEQ_ADMIN_PASSWORD` with Seq's own `seqsvr config hash` when the container starts (checked on a fresh volume: login 200, anonymous reads still 401). `ObservabilityComposeTests` pins it. An existing volume keeps whatever password it has.
+- Two OTLP destinations follow from this choice: every service sends its telemetry to the Aspire dashboard (`OTEL_EXPORTER_OTLP_ENDPOINT`), and its traces to Seq as well. Milestone 6 part 2 describes how.
+
+---
+
 ## 3. Repo layout
 
 One repo, but **one .NET solution per independently deployable service** rather than a single root solution — each service can be opened, built, and tested in isolation, which is closer to how a real microservices codebase is organized. On top of that, every service that owns data splits **entity/domain models** and **wire-format DTOs** into their own separate library projects — e.g. `Orders.Domain` (EF Core entities, private to Orders.Api) vs. `Orders.Contracts` (the DTOs other services reference to call Orders.Api, the one thing deliberately reused across service boundaries, much like depending on a client SDK for a real external API). Sharing a service's Domain would couple services to the same schema; sharing its Contracts is normal and safe. Shared, non-deployable class libraries with no single owning service (the event bus abstraction, observability helpers, business rules) live together under `shared-building-blocks` with their own solution, and both Contracts and shared-building-blocks projects are pulled into consuming services via a plain project reference rather than a NuGet feed (simpler for a sample; noted as a tradeoff in the ADRs).

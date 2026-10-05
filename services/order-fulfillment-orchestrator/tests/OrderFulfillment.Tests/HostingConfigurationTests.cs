@@ -49,6 +49,25 @@ public sealed class HostingConfigurationTests
         Assert.Equal("OrderFulfillment", extensions.GetProperty("durableTask").GetProperty("hubName").GetString());
     }
 
+    /// <summary>
+    /// Milestone 6 probe (docs/architecture.md section 2d): Durable Functions' Distributed Tracing
+    /// V2 works on the isolated worker with the pinned packages and Azurite. The host then emits
+    /// create_orchestration, orchestration and activity spans that continue the trigger's trace,
+    /// and exports them over OTLP when the container has OTEL_EXPORTER_OTLP_ENDPOINT. Without this
+    /// setting the orchestration and its activities would be missing from the order's trace.
+    /// </summary>
+    [Fact]
+    public void HostJson_EnablesDurableDistributedTracingV2()
+    {
+        using var hostJson = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(RepoRoot, "services", "order-fulfillment-orchestrator", "src", "OrderFulfillment.Orchestrator", "host.json")));
+        var tracing = hostJson.RootElement.GetProperty("extensions").GetProperty("durableTask").GetProperty("tracing");
+
+        Assert.Equal("OpenTelemetry", hostJson.RootElement.GetProperty("telemetryMode").GetString());
+        Assert.True(tracing.GetProperty("distributedTracingEnabled").GetBoolean());
+        Assert.Equal("V2", tracing.GetProperty("version").GetString());
+    }
+
     [Fact]
     public void FulfillmentRepliesQueue_IsDeclaredInConfigJson()
     {

@@ -136,7 +136,13 @@ services:
     container_name: mesh-loom-seq
     environment:
       ACCEPT_EULA: "Y"
-      SEQ_FIRSTRUN_ADMINPASSWORD: ${SEQ_ADMIN_PASSWORD:?SEQ_ADMIN_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in}
+      SEQ_ADMIN_PASSWORD: ${SEQ_ADMIN_PASSWORD:?SEQ_ADMIN_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in}
+    # Milestone 6: the first-run admin password is passed as a hash (SEQ_FIRSTRUN_ADMINPASSWORDHASH,
+    # derived here with Seq's own `seqsvr config hash`), not as SEQ_FIRSTRUN_ADMINPASSWORD. A plain
+    # first-run password must be changed at the first login, so on a fresh volume the API answered
+    # 401 "A password change is required" and the E2E trace queries couldn't sign in. With the hash,
+    # SEQ_ADMIN_PASSWORD from infra/.env stays the admin password (docs/architecture.md section 2d).
+    entrypoint: ["/bin/sh", "-c", "export SEQ_FIRSTRUN_ADMINPASSWORDHASH=\"$$(printf %s \"$$SEQ_ADMIN_PASSWORD\" | seqsvr config hash)\" && unset SEQ_ADMIN_PASSWORD && exec /bin/seqentry"]
     ports:
       - "5341:5341"
       - "8080:80"
