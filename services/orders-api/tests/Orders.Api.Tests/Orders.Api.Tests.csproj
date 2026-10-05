@@ -51,6 +51,7 @@
     <!-- Pinned container image tags, shared with the other services' fixtures and kept in step
          with infra/docker-compose.yml. -->
     <Compile Include="..\..\..\shared-building-blocks\tests\TestImages.cs" Link="TestImages.cs" />
+    <Compile Include="..\..\..\shared-building-blocks\tests\MetricCapture.cs" Link="MetricCapture.cs" />
     <!-- Makes libraries (MassTransit) create their spans in tests, without an OpenTelemetry pipeline. -->
     <Compile Include="..\..\..\shared-building-blocks\tests\ActivityCapture.cs" Link="ActivityCapture.cs" />
   </ItemGroup>

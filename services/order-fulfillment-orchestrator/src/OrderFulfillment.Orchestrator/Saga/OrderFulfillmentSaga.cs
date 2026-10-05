@@ -57,6 +57,12 @@ public static class OrderFulfillmentSaga
 
         private readonly ILogger _log = context.CreateReplaySafeLogger(typeof(OrderFulfillmentSaga));
 
+        // For the business metrics (Milestone 6), which the final status activity records: the
+        // orchestrator itself records nothing. CurrentUtcDateTime is the same on every replay.
+        private readonly DateTime _startedAtUtc = context.CurrentUtcDateTime;
+
+        private string? _timedOutStep;
+
         private Guid OrderId => _input.OrderId;
 
         public async Task<FulfillmentOutcome> RunAsync()
@@ -173,6 +179,7 @@ public static class OrderFulfillmentSaga
             }
             catch (TaskCanceledException)
             {
+                _timedOutStep ??= StepOf(eventName);
                 _log.LogWarning(
                     SagaLogEvents.StepTimedOut,
                     "StepTimedOut: no {EventName} for order {OrderId} within {Timeout}.",
@@ -239,29 +246,38 @@ public static class OrderFulfillmentSaga
                 OrderId,
                 string.Join(" and ", incomplete),
                 reason);
-            var outcome = await FinishAsync(Failed, $"Compensation did not complete. {reason}", OrderStatusReasonCodes.ProcessingError);
+            var outcome = await FinishAsync(Failed, $"Compensation did not complete. {reason}", OrderStatusReasonCodes.ProcessingError, compensationFailed: true);
             return outcome with { CompensationFailed = true };
         }
 
         /// <param name="reasonCode">Why a Failed or Compensated order ended so, as an
         /// <see cref="OrderStatusReasonCodes"/> code: Orders.Api turns it into the customer-safe
         /// text, while <paramref name="reason"/> (internal detail) is only logged.</param>
-        private async Task<FulfillmentOutcome> FinishAsync(string status, string? reason, string? reasonCode, string? trackingNumber = null)
+        private async Task<FulfillmentOutcome> FinishAsync(string status, string? reason, string? reasonCode, string? trackingNumber = null, bool compensationFailed = false)
         {
-            await SetStatusAsync(status, reason, reasonCode);
+            await SetStatusAsync(status, reason, reasonCode, final: new SagaEnding(_startedAtUtc, _timedOutStep, compensationFailed));
             Progress(status);
             _log.LogInformation(SagaLogEvents.SagaFinished, "SagaFinished: order {OrderId} ended {Status}. Reason: {Reason}", OrderId, status, reason);
             return new FulfillmentOutcome(status, reason, trackingNumber);
         }
 
-        private async Task SetStatusAsync(string status, string? reason, string? reasonCode = null, string? trackingNumber = null)
+        /// <param name="final">Only with the saga's final status: what the business metrics need.</param>
+        private async Task SetStatusAsync(string status, string? reason, string? reasonCode = null, string? trackingNumber = null, SagaEnding? final = null)
         {
             bool applied;
             try
             {
                 applied = await context.CallActivityAsync<bool>(
                     FulfillmentActivities.UpdateOrderStatus,
-                    new OrderStatusChange(OrderId, status, reason, trackingNumber, reasonCode),
+                    new OrderStatusChange(
+                        OrderId,
+                        status,
+                        reason,
+                        trackingNumber,
+                        reasonCode,
+                        SagaStartedAtUtc: final?.StartedAtUtc,
+                        TimedOutStep: final?.TimedOutStep,
+                        CompensationFailed: final?.CompensationFailed ?? false),
                     ActivityRetry);
             }
             catch (TaskFailedException ex)
@@ -290,6 +306,18 @@ public static class OrderFulfillmentSaga
 
         /// <summary>The instance's custom status, shown by the status endpoint while it runs.</summary>
         private void Progress(string step) => context.SetCustomStatus(new SagaProgress(step));
+
+        /// <summary>The step a forward reply belongs to, for saga.step_timeouts; null for the
+        /// compensation replies (a compensation that times out is a compensation failure).</summary>
+        private static string? StepOf(string eventName) => eventName switch
+        {
+            SagaEvents.InventoryResult => "inventory",
+            SagaEvents.PaymentResult => "payment",
+            SagaEvents.ShipmentResult => "shipment",
+            _ => null,
+        };
+
+        private sealed record SagaEnding(DateTime StartedAtUtc, string? TimedOutStep, bool CompensationFailed);
     }
 }
 
@@ -308,4 +336,17 @@ public enum Compensation
 /// <param name="TrackingNumber">Milestone 5: sent with Shipped only.</param>
 /// <param name="StatusReasonCode">Milestone 5: an Orders.Contracts OrderStatusReasonCodes code with
 /// a Failed or Compensated status. Optional, so history recorded before it still deserializes.</param>
-public sealed record OrderStatusChange(Guid OrderId, string Status, string? Reason, string? TrackingNumber = null, string? StatusReasonCode = null);
+/// <param name="SagaStartedAtUtc">Milestone 6, with the final status only: when the saga started,
+/// for saga.duration. Like the next two, optional so older history still deserializes.</param>
+/// <param name="TimedOutStep">Milestone 6, final status only: the step whose reply timed out
+/// (inventory, payment or shipment), if one did, for saga.step_timeouts.</param>
+/// <param name="CompensationFailed">Milestone 6, final status only: a compensation didn't complete.</param>
+public sealed record OrderStatusChange(
+    Guid OrderId,
+    string Status,
+    string? Reason,
+    string? TrackingNumber = null,
+    string? StatusReasonCode = null,
+    DateTime? SagaStartedAtUtc = null,
+    string? TimedOutStep = null,
+    bool CompensationFailed = false);

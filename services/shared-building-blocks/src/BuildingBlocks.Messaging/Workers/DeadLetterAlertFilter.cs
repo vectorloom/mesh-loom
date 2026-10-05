@@ -62,6 +62,7 @@ public sealed class DeadLetterAlertFilter(
                 context.GetRedeliveryCount(),
                 deliveryCount,
                 maxDeliveryCount);
+            BusinessMetrics.MessageDeadLettered(queueName);
             throw;
         }
     }

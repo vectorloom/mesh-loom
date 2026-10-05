@@ -27,6 +27,7 @@
     <!-- Test doubles shared by the worker test projects (stub API handler, capturing logger,
          shrunk resilience settings). -->
     <Compile Include="..\..\..\shared-building-blocks\tests\WorkerTestSupport.cs" Link="WorkerTestSupport.cs" />
+    <Compile Include="..\..\..\shared-building-blocks\tests\MetricCapture.cs" Link="MetricCapture.cs" />
   </ItemGroup>
 
   <ItemGroup>

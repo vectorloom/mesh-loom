@@ -25,7 +25,8 @@ namespace OrderFulfillment.Orchestrator.Saga;
 public sealed class FulfillmentActivities(
     ICommandSender commandSender,
     OrdersApiClient ordersApi,
-    ILogger<FulfillmentActivities> logger)
+    ILogger<FulfillmentActivities> logger,
+    TimeProvider? clock = null)
 {
     public const string SendReserveInventory = nameof(SendReserveInventory);
     public const string SendChargePayment = nameof(SendChargePayment);
@@ -88,7 +89,32 @@ public sealed class FulfillmentActivities(
     {
         using var scope = logger.BeginOrderScope(change.OrderId);
         Activity.Current?.SetTag("order.status", change.Status);
-        return await ordersApi.UpdateStatusAsync(change, cancellationToken);
+        var applied = await ordersApi.UpdateStatusAsync(change, cancellationToken);
+
+        // The saga's final status update records the business metrics: here, in an activity,
+        // because the orchestrator function replays and must not record anything itself. An
+        // activity that throws is retried and records nothing; this line runs once it succeeds.
+        if (change.SagaStartedAtUtc is { } startedAt)
+        {
+            RecordSagaEnding(change, (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime - startedAt);
+        }
+
+        return applied;
+    }
+
+    /// <summary>The business metrics for a saga's final status (Milestone 6).</summary>
+    public static void RecordSagaEnding(OrderStatusChange change, TimeSpan duration)
+    {
+        BusinessMetrics.SagaFinished(change.Status, duration);
+        if (change.TimedOutStep is { } step)
+        {
+            BusinessMetrics.SagaStepTimedOut(step);
+        }
+
+        if (change.CompensationFailed)
+        {
+            BusinessMetrics.SagaCompensationFailed();
+        }
     }
 
     private async Task SendAsync<T>(string queueName, T command, Guid orderId, TimeSpan? timeToLive, CancellationToken cancellationToken)

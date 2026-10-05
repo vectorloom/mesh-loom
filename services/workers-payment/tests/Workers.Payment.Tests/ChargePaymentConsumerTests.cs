@@ -169,6 +169,7 @@ public class ChargePaymentConsumerTests
     [Fact]
     public async Task PersistentGateway503_IsDeadLetteredOnceAfterRetriesAndDelayedRedeliveries_WithoutAReply()
     {
+        using var metrics = new MeshLoom.Testing.MetricCapture(BuildingBlocks.Observability.BusinessMetrics.MeterName);
         await using var host = await WorkerTestHost.StartAsync();
         var command = NewCommand();
         host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
@@ -188,6 +189,11 @@ public class ChargePaymentConsumerTests
         Assert.Contains("payment-queue", alert.Message);
         Assert.Contains(nameof(HttpRequestException), alert.Message);
         Assert.Contains($"{WorkerTestSettings.DelayedRedeliveryIntervals.Length} delayed redeliveries", alert.Message);
+
+        // Milestone 6: the messages.dead_lettered metric, recorded next to the alert, tagged with
+        // the queue. (Other test classes may dead-letter on payment-queue at the same time, so
+        // this checks presence, not a count; the single alert above is the "exactly once".)
+        Assert.Contains(("messages.dead_lettered", 1.0, "queue=payment-queue"), metrics.Measurements);
     }
 
     [Fact]

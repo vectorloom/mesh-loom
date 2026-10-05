@@ -90,6 +90,7 @@ public class CreateOrderCommandHandler(
         await eventBus.PublishAsync(orderPlaced, cancellationToken);
 
         await db.SaveChangesAsync(cancellationToken);
+        BusinessMetrics.OrderPlaced(fraudCheckResult.RequiresReview);
 
         logger.LogInformation(
             "Order {OrderId} placed for customer {CustomerId}: {TotalAmount}, status {Status}, payment method {MaskedPaymentMethodToken}.",

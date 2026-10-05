@@ -117,6 +117,9 @@ public static class ObservabilityExtensions
             otel.WithLogging(
                 logging =>
                 {
+                    logging.AddProcessor(new LogHygieneProcessor());
+                    options.ConfigureLogging?.Invoke(logging);
+
                     if (exporters.Otlp)
                     {
                         logging.AddOtlpExporter();
@@ -184,6 +187,7 @@ public static class ObservabilityExtensions
                 .ReadFrom.Services(services)
                 .Enrich.FromLogContext()
                 .Enrich.WithProperty("Service", serviceName)
+                .Enrich.With(new LogEventRedactionEnricher())
                 .WriteTo.Console(outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {TraceId}{NewLine}{Exception}")
                 .WriteTo.Seq(services.GetRequiredService<IConfiguration>()[TelemetryExporters.SeqServerUrlKey] ?? "http://localhost:5341"),
             preserveStaticLogger: true,
@@ -209,4 +213,8 @@ public sealed class ObservabilityOptions
 
     /// <summary>Extra metrics configuration, before the configured exporters.</summary>
     public Action<MeterProviderBuilder>? ConfigureMetrics { get; set; }
+
+    /// <summary>Extra OpenTelemetry logging configuration, after the hygiene processor and before
+    /// the configured exporters. Only runs when logs are exported (OTLP or Azure Monitor).</summary>
+    public Action<LoggerProviderBuilder>? ConfigureLogging { get; set; }
 }
