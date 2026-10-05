@@ -1,21 +1,17 @@
 using Asp.Versioning;
+using BuildingBlocks.Observability;
 using BuildingBlocks.ServiceAuth;
 using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
-using Serilog;
 using Shipping.Api.Shipments;
 using Shipping.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((context, services, configuration) => configuration
-    .ReadFrom.Configuration(context.Configuration)
-    .ReadFrom.Services(services)
-    .Enrich.FromLogContext()
-    .Enrich.WithProperty("Service", "Shipping.Api")
-    .WriteTo.Console()
-    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+// Logs (Serilog to console and Seq), traces and metrics (OpenTelemetry), health telemetry:
+// the shared setup every host uses (BuildingBlocks.Observability, docs/architecture.md section 16).
+builder.AddObservability("Shipping.Api");
 
 builder.Services.AddProblemDetails();
 

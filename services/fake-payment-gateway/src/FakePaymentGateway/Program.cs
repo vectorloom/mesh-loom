@@ -1,18 +1,14 @@
 using Asp.Versioning;
+using BuildingBlocks.Observability;
 using BuildingBlocks.ServiceAuth;
 using FakePaymentGateway;
 using FluentValidation;
-using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((context, services, configuration) => configuration
-    .ReadFrom.Configuration(context.Configuration)
-    .ReadFrom.Services(services)
-    .Enrich.FromLogContext()
-    .Enrich.WithProperty("Service", "FakePaymentGateway")
-    .WriteTo.Console()
-    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+// Logs (Serilog to console and Seq), traces and metrics (OpenTelemetry), health telemetry:
+// the shared setup every host uses (BuildingBlocks.Observability, docs/architecture.md section 16).
+builder.AddObservability("FakePaymentGateway");
 
 builder.Services.AddProblemDetails();
 builder.Services.Configure<PaymentGatewayOptions>(builder.Configuration.GetSection(PaymentGatewayOptions.SectionName));

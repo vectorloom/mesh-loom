@@ -10,7 +10,7 @@ builder.AddWorkerHostCore("Workers.Notification");
 builder.Services.AddNotificationWorker(builder.Configuration);
 
 builder.Services.AddHealthChecks()
-    .AddCheck<EventGridSubscriptionHealthCheck>("eventgrid-notifications", tags: ["ready"]);
+    .AddCheck<UnknownLockTokenAcknowledgeHealthCheck>(UnknownLockTokenAcknowledgeHealthCheck.Name, tags: ["ready"]);
 
 var app = builder.Build();
 

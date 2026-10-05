@@ -11,6 +11,7 @@ COPY services/orders-api/src/Orders.Contracts/Orders.Contracts.csproj services/o
 COPY services/shared-building-blocks/src/BuildingBlocks.Messaging/BuildingBlocks.Messaging.csproj services/shared-building-blocks/src/BuildingBlocks.Messaging/
 COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/BuildingBlocks.ServiceAuth.csproj services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/Integration.EventBus/Integration.EventBus.csproj services/shared-building-blocks/src/Integration.EventBus/
+COPY services/shared-building-blocks/src/BuildingBlocks.Observability/BuildingBlocks.Observability.csproj services/shared-building-blocks/src/BuildingBlocks.Observability/
 RUN dotnet restore services/order-fulfillment-orchestrator/src/OrderFulfillment.Orchestrator/OrderFulfillment.Orchestrator.csproj
 
 COPY services/order-fulfillment-orchestrator/src/ services/order-fulfillment-orchestrator/src/
@@ -18,6 +19,7 @@ COPY services/orders-api/src/Orders.Contracts/ services/orders-api/src/Orders.Co
 COPY services/shared-building-blocks/src/BuildingBlocks.Messaging/ services/shared-building-blocks/src/BuildingBlocks.Messaging/
 COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/Integration.EventBus/ services/shared-building-blocks/src/Integration.EventBus/
+COPY services/shared-building-blocks/src/BuildingBlocks.Observability/ services/shared-building-blocks/src/BuildingBlocks.Observability/
 RUN dotnet publish services/order-fulfillment-orchestrator/src/OrderFulfillment.Orchestrator/OrderFulfillment.Orchestrator.csproj -c Release -o /home/site/wwwroot
 
 # The Functions host (v4) with the .NET 10 isolated worker runtime, pinned like every other image

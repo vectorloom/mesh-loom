@@ -23,6 +23,10 @@ x-images:
   # query APIs were probed on these tags: docs/architecture.md section 2d.
   seq: &seq-image datalust/seq:2026.1.17182
   aspire-dashboard: &aspire-dashboard-image mcr.microsoft.com/dotnet/aspire-dashboard:13.6.0
+  # Compose-only, added in Milestone 6: 0.162.0 is what otel/opentelemetry-collector:latest pointed
+  # to on 2026-10-05 (digest sha256:310a800a...fbdb2). The core distribution: the OTLP receiver
+  # and the otlp and otlphttp exporters are all this needs.
+  otel-collector: &otel-collector-image otel/opentelemetry-collector:0.162.0
 
 services:
   sqlserver:
@@ -157,10 +161,26 @@ services:
     container_name: mesh-loom-aspire-dashboard
     environment:
       DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://0.0.0.0:18889
     ports:
+      # The UI. Its OTLP port (18889) is only reached by otel-collector, inside the network.
       - "18888:18888"
-      - "18889:18889"
+
+  # Milestone 6: every service sends its traces, metrics and logs here (OTLP), and the collector
+  # forwards them to the Aspire dashboard, and the traces to Seq too. The Functions host can export
+  # to one OTLP endpoint only, so this is how the saga's host spans reach both
+  # (docs/architecture.md section 2d). 4317 (gRPC) and 4318 (HTTP) are published for `dotnet run`.
+  otel-collector:
+    image: *otel-collector-image
+    container_name: mesh-loom-otel-collector
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on:
+      - aspire-dashboard
+      - seq
+    ports:
+      - "4317:4317"
+      - "4318:4318"
 
   # --- Enterprise Systems layer (Milestone 1) ---
   # Every service that exposes or calls internal (worker-facing) endpoints gets the shared
@@ -184,6 +204,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: Inventory.Api
       ConnectionStrings__InventoryDb: "Server=sqlserver,1433;Database=InventoryDb;User Id=inventory_svc;Password=${INVENTORY_SVC_PASSWORD:?INVENTORY_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
@@ -208,6 +231,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: Shipping.Api
       ConnectionStrings__ShippingDb: "Server=sqlserver,1433;Database=ShippingDb;User Id=shipping_svc;Password=${SHIPPING_SVC_PASSWORD:?SHIPPING_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
@@ -227,6 +253,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: LegacyErp.Adapter
     ports:
       - "5103:8080"
     healthcheck:
@@ -244,6 +273,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: FakePaymentGateway
       # Off for compose so demos are deterministic: without it ~5% of charges are declined at
       # random. Amounts over 5000 are still always declined (the gateway's hard limit).
       PaymentGateway__RandomDeclinesEnabled: "false"
@@ -265,6 +297,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: FakeShippingCarrier
       # Fault injection for the saga's shipping-failure check (docs/architecture.md section 10):
       # SHIPPING_CARRIER_REJECT_ALL=true in infra/.env (or the shell) makes every booking a 422.
       ShippingCarrier__RejectAllShipments: ${SHIPPING_CARRIER_REJECT_ALL:-false}
@@ -296,6 +331,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: Orders.Api
       ConnectionStrings__OrdersDb: "Server=sqlserver,1433;Database=OrdersDb;User Id=orders_svc;Password=${ORDERS_SVC_PASSWORD:?ORDERS_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
@@ -339,6 +377,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: Workers.Inventory
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       InventoryApi__BaseUrl: http://inventory-api:8080
@@ -375,6 +416,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: Workers.Payment
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       PaymentGateway__BaseUrl: http://fake-payment-gateway:8080
@@ -410,6 +454,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: Workers.Shipping
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
       ShippingApi__BaseUrl: http://shipping-api:8080
@@ -444,6 +491,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: Workers.Notification
       EventGrid__Endpoint: "http://eventgridemulator:6500"
       EventGrid__TopicName: "order-events"
       EventGrid__SubscriptionName: "notifications"
@@ -487,6 +537,10 @@ services:
       # /azure-functions-host/Secrets/host.json) rather than in Azurite blobs.
       AzureWebJobsSecretStorageType: files
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service. The
+      # Functions host reads both too (it exports the trigger, orchestration and activity spans).
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: OrderFulfillment.Orchestrator
       # Azurite's well-known development account (devstoreaccount1). Its key is the public,
       # documented emulator key, not a secret.
       AzureWebJobsStorage: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;TableEndpoint=http://azurite:10002/devstoreaccount1;"
@@ -543,6 +597,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: Storefront.Web
       ConnectionStrings__StorefrontIdentity: "Server=sqlserver,1433;Database=StorefrontIdentity;User Id=storefront_svc;Password=${STOREFRONT_SVC_PASSWORD:?STOREFRONT_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InventoryApi__BaseUrl: http://inventory-api:8080
       OrdersApi__BaseUrl: http://orders-api:8080

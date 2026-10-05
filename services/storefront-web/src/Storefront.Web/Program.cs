@@ -1,11 +1,11 @@
 using BuildingBlocks.Messaging.Workers;
+using BuildingBlocks.Observability;
 using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Serilog;
 using Storefront.Web.Cart;
 using Storefront.Web.Checkout;
 using Storefront.Web.Downstream;
@@ -14,19 +14,9 @@ using Storefront.Web.Identity;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Serilog to console and Seq like every service. ReadFrom.Services also picks up any sink
-// registered in DI, which is how the tests capture log output; preserveStaticLogger gives each
-// host its own logger instead of the process-wide Log.Logger, so test hosts running side by side
-// don't write into each other's sinks.
-builder.Host.UseSerilog(
-    (context, services, configuration) => configuration
-        .ReadFrom.Configuration(context.Configuration)
-        .ReadFrom.Services(services)
-        .Enrich.FromLogContext()
-        .Enrich.WithProperty("Service", "Storefront.Web")
-        .WriteTo.Console()
-        .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"),
-    preserveStaticLogger: true);
+// Logs (Serilog to console and Seq), traces and metrics (OpenTelemetry), health telemetry:
+// the shared setup every host uses (BuildingBlocks.Observability, docs/architecture.md section 16).
+builder.AddObservability("Storefront.Web");
 
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<BffExceptionHandler>();

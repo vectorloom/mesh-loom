@@ -21,14 +21,13 @@
     <PackageReference Include="Azure.Messaging.ServiceBus" />
     <PackageReference Include="MassTransit.Azure.ServiceBus.Core" />
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
-    <PackageReference Include="Serilog.AspNetCore" />
-    <PackageReference Include="Serilog.Sinks.Console" />
-    <PackageReference Include="Serilog.Sinks.Seq" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- InternalApiKeyHandler, for the workers' typed downstream clients. -->
     <ProjectReference Include="..\BuildingBlocks.ServiceAuth\BuildingBlocks.ServiceAuth.csproj" />
+    <!-- The worker host shape (AddWorkerHost) sets up logs, traces and metrics. -->
+    <ProjectReference Include="..\BuildingBlocks.Observability\BuildingBlocks.Observability.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,8 +1,8 @@
+using BuildingBlocks.Observability;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Serilog;
 
 namespace BuildingBlocks.Messaging.Workers;
 
@@ -16,8 +16,9 @@ public static class WorkerHostExtensions
     public static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// Serilog (console and Seq, tagged with <paramref name="serviceName"/>), a 30 s graceful
-    /// shutdown, and the Service Bus clients. The caller adds MassTransit and its health checks.
+    /// Logs, traces and metrics (<see cref="ObservabilityExtensions.AddObservability"/>, tagged
+    /// with <paramref name="serviceName"/>), a 30 s graceful shutdown, and the Service Bus
+    /// clients. The caller adds MassTransit and its health checks.
     /// </summary>
     public static WebApplicationBuilder AddWorkerHost(this WebApplicationBuilder builder, string serviceName)
     {
@@ -27,18 +28,12 @@ public static class WorkerHostExtensions
     }
 
     /// <summary>
-    /// The same host shape without Service Bus: Serilog and the 30 s graceful shutdown only, for a
+    /// The same host shape without Service Bus: observability and the 30 s graceful shutdown only, for a
     /// worker that consumes something else (Workers.Notification pulls from Event Grid).
     /// </summary>
     public static WebApplicationBuilder AddWorkerHostCore(this WebApplicationBuilder builder, string serviceName)
     {
-        builder.Host.UseSerilog((context, services, configuration) => configuration
-            .ReadFrom.Configuration(context.Configuration)
-            .ReadFrom.Services(services)
-            .Enrich.FromLogContext()
-            .Enrich.WithProperty("Service", serviceName)
-            .WriteTo.Console()
-            .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+        builder.AddObservability(serviceName);
 
         // Graceful shutdown (docs/coding-standards.md): give an in-flight message up to 30s to
         // finish. MassTransit stops the receive endpoint first; if a consumer still can't finish,

@@ -3,6 +3,7 @@ using Asp.Versioning;
 using Azure;
 using Azure.Messaging.EventGrid.Namespaces;
 using BuildingBlocks.Messaging;
+using BuildingBlocks.Observability;
 using BuildingBlocks.ServiceAuth;
 using FluentValidation;
 using Integration.EventBus;
@@ -20,17 +21,12 @@ using Orders.Domain;
 using Orders.Infrastructure;
 using Orders.Infrastructure.Outbox;
 using Processing.Rules;
-using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((context, services, configuration) => configuration
-    .ReadFrom.Configuration(context.Configuration)
-    .ReadFrom.Services(services)
-    .Enrich.FromLogContext()
-    .Enrich.WithProperty("Service", "Orders.Api")
-    .WriteTo.Console()
-    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+// Logs (Serilog to console and Seq), traces and metrics (OpenTelemetry), health telemetry:
+// the shared setup every host uses (BuildingBlocks.Observability, docs/architecture.md section 16).
+builder.AddObservability("Orders.Api");
 
 builder.Services.AddProblemDetails();
 

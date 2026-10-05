@@ -12,12 +12,15 @@ namespace OrderFulfillment.Orchestrator.Functions;
 /// </summary>
 public sealed class HealthFunctions(HealthCheckService healthChecks)
 {
-    [Function("Health")]
+    public const string LiveFunction = "Health";
+    public const string ReadyFunction = "HealthReady";
+
+    [Function(LiveFunction)]
     public static HttpResponseData Live(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "health")] HttpRequestData request) =>
         request.CreateResponse(HttpStatusCode.OK);
 
-    [Function("HealthReady")]
+    [Function(ReadyFunction)]
     public async Task<HttpResponseData> Ready(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "health/ready")] HttpRequestData request,
         CancellationToken cancellationToken)

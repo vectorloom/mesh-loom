@@ -1,19 +1,18 @@
 using Azure.Messaging.ServiceBus;
-using Azure.Monitor.OpenTelemetry.Exporter;
 using BuildingBlocks.Messaging;
 using BuildingBlocks.Messaging.Workers;
+using BuildingBlocks.Observability;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Builder;
 using Microsoft.Azure.Functions.Worker.OpenTelemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using OpenTelemetry;
+using OpenTelemetry.Trace;
 using OrderFulfillment.Orchestrator;
 using OrderFulfillment.Orchestrator.Clients;
 using OrderFulfillment.Orchestrator.Messaging;
 using OrderFulfillment.Orchestrator.Saga;
-using Serilog;
 
 var builder = FunctionsApplication.CreateBuilder(args);
 
@@ -28,14 +27,22 @@ builder.Configuration.Sources.Insert(0, new Microsoft.Extensions.Configuration.J
     ReloadOnChange = false,
 });
 
-// Serilog to console and Seq, tagged like the other services, so a saga's log lines sit next to
-// the workers' in Seq under the same OrderId.
-builder.Services.AddSerilog((services, configuration) => configuration
-    .ReadFrom.Configuration(builder.Configuration)
-    .Enrich.FromLogContext()
-    .Enrich.WithProperty("Service", "OrderFulfillment.Orchestrator")
-    .WriteTo.Console()
-    .WriteTo.Seq(builder.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+// Logs, traces and metrics like every other host (BuildingBlocks.Observability), plus the Functions
+// worker's own instrumentation, so the worker's spans continue the host's invocation (the host
+// itself exports its trigger, orchestration and activity spans: docs/architecture.md section 2d).
+// Azure Monitor when APPLICATIONINSIGHTS_CONNECTION_STRING is set, as before Milestone 6.
+//
+// The Durable Task SDK's own source matters: only when something listens to it does the Durable
+// client create its create_orchestration span and hand the host the trace context, and only then
+// does the host emit the orchestration and activity spans in the order's trace (checked live in
+// Milestone 6: without it the saga left the trace and every command started a new one).
+builder.AddObservability("OrderFulfillment.Orchestrator", o =>
+{
+    o.ConfigureOpenTelemetry = otel => otel.UseFunctionsWorkerDefaults();
+    o.ConfigureTracing = tracing => tracing
+        .AddSource("Microsoft.DurableTask*")
+        .AddProcessor(new FunctionsPlumbingSpanFilter());
+});
 
 // One ServiceBusClient for sending, on the same connection string the Service Bus triggers use
 // (the ServiceBusConnection setting; UseDevelopmentEmulator=true locally).
@@ -59,12 +66,5 @@ builder.Services.AddDownstreamApiClient<OrdersApiClient>(OrchestratorSettings.Or
 builder.Services.AddHealthChecks()
     .AddServiceBusQueueCheck(OrchestratorSettings.FulfillmentRepliesQueue, tags: ["ready"])
     .AddDownstreamApiCheck("orders-api", OrchestratorSettings.OrdersApiBaseUrlKey, ["ready"]);
-
-if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("APPLICATIONINSIGHTS_CONNECTION_STRING")))
-{
-    builder.Services.AddOpenTelemetry()
-        .UseFunctionsWorkerDefaults()
-        .UseAzureMonitorExporter();
-}
 
 builder.Build().Run();

@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using BuildingBlocks.Observability;
 using BuildingBlocks.ServiceAuth;
 using FluentValidation;
 using Inventory.Api.Products;
@@ -6,17 +7,12 @@ using Inventory.Api.Reservations;
 using Inventory.Infrastructure;
 using Inventory.Infrastructure.Seed;
 using Microsoft.EntityFrameworkCore;
-using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((context, services, configuration) => configuration
-    .ReadFrom.Configuration(context.Configuration)
-    .ReadFrom.Services(services)
-    .Enrich.FromLogContext()
-    .Enrich.WithProperty("Service", "Inventory.Api")
-    .WriteTo.Console()
-    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+// Logs (Serilog to console and Seq), traces and metrics (OpenTelemetry), health telemetry:
+// the shared setup every host uses (BuildingBlocks.Observability, docs/architecture.md section 16).
+builder.AddObservability("Inventory.Api");
 
 builder.Services.AddProblemDetails();
 

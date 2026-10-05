@@ -14,13 +14,11 @@
     <PackageReference Include="Asp.Versioning.Http" />
     <PackageReference Include="FluentValidation" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
-    <PackageReference Include="Serilog.AspNetCore" />
-    <PackageReference Include="Serilog.Sinks.Console" />
-    <PackageReference Include="Serilog.Sinks.Seq" />
     <PackageReference Include="Swashbuckle.AspNetCore" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\..\shared-building-blocks\src\BuildingBlocks.Observability\BuildingBlocks.Observability.csproj" />
     <ProjectReference Include="..\FakeShippingCarrier.Contracts\FakeShippingCarrier.Contracts.csproj" />
     <ProjectReference Include="..\..\..\shared-building-blocks\src\BuildingBlocks.ServiceAuth\BuildingBlocks.ServiceAuth.csproj" />
   </ItemGroup>

@@ -16,6 +16,7 @@ COPY services/shared-building-blocks/src/BuildingBlocks.Messaging/BuildingBlocks
 COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/BuildingBlocks.ServiceAuth.csproj services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/Integration.EventBus/Integration.EventBus.csproj services/shared-building-blocks/src/Integration.EventBus/
 COPY services/shared-building-blocks/src/Processing.Rules/Processing.Rules.csproj services/shared-building-blocks/src/Processing.Rules/
+COPY services/shared-building-blocks/src/BuildingBlocks.Observability/BuildingBlocks.Observability.csproj services/shared-building-blocks/src/BuildingBlocks.Observability/
 RUN dotnet restore services/orders-api/src/Orders.Api/Orders.Api.csproj
 
 COPY services/orders-api/src/ services/orders-api/src/
@@ -23,6 +24,7 @@ COPY services/shared-building-blocks/src/BuildingBlocks.Messaging/ services/shar
 COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/Integration.EventBus/ services/shared-building-blocks/src/Integration.EventBus/
 COPY services/shared-building-blocks/src/Processing.Rules/ services/shared-building-blocks/src/Processing.Rules/
+COPY services/shared-building-blocks/src/BuildingBlocks.Observability/ services/shared-building-blocks/src/BuildingBlocks.Observability/
 RUN dotnet publish services/orders-api/src/Orders.Api/Orders.Api.csproj -c Release -o /app
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

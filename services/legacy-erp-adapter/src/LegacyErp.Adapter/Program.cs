@@ -1,17 +1,13 @@
+using BuildingBlocks.Observability;
 using FluentValidation;
 using LegacyErp.Adapter;
 using LegacyErp.Contracts;
-using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((context, services, configuration) => configuration
-    .ReadFrom.Configuration(context.Configuration)
-    .ReadFrom.Services(services)
-    .Enrich.FromLogContext()
-    .Enrich.WithProperty("Service", "LegacyErp.Adapter")
-    .WriteTo.Console()
-    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+// Logs (Serilog to console and Seq), traces and metrics (OpenTelemetry), health telemetry:
+// the shared setup every host uses (BuildingBlocks.Observability, docs/architecture.md section 16).
+builder.AddObservability("LegacyErp.Adapter");
 
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<OrderRecordStore>();
