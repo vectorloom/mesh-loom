@@ -16,6 +16,13 @@ x-images:
   # Milestone 4 (digest sha256:830430c1...1fd5). See docs/architecture.md section 2c, which also
   # covers the newer Durable Task Scheduler emulator as the alternative backend.
   azurite: &azurite-image mcr.microsoft.com/azure-storage/azurite:3.37.0
+  # Compose-only (no Testcontainers fixture uses them), pinned in Milestone 6 part 0: both ran on
+  # :latest until then, which ComposeImagesAreAllPinnedTests now refuses. 2026.1.17182 is what
+  # datalust/seq:latest pointed to on 2026-10-05 (digest sha256:9e9cc918...d8d8), and 13.6.0 what
+  # aspire-dashboard:latest pointed to (digest sha256:064b50d5...82d7). OTLP ingestion and the
+  # query APIs were probed on these tags: docs/architecture.md section 2d.
+  seq: &seq-image datalust/seq:2026.1.17182
+  aspire-dashboard: &aspire-dashboard-image mcr.microsoft.com/dotnet/aspire-dashboard:13.6.0
 
 services:
   sqlserver:
@@ -125,7 +132,7 @@ services:
       - azurite-data:/data
 
   seq:
-    image: datalust/seq:latest
+    image: *seq-image
     container_name: mesh-loom-seq
     environment:
       ACCEPT_EULA: "Y"
@@ -140,7 +147,7 @@ services:
       - seq-data:/data
 
   aspire-dashboard:
-    image: mcr.microsoft.com/dotnet/aspire-dashboard:latest
+    image: *aspire-dashboard-image
     container_name: mesh-loom-aspire-dashboard
     environment:
       DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"

@@ -7,6 +7,7 @@
     <Project Path="src/Processing.Rules/Processing.Rules.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/BuildingBlocks.Messaging.Tests/BuildingBlocks.Messaging.Tests.csproj" />
     <Project Path="tests/BuildingBlocks.ServiceAuth.Tests/BuildingBlocks.ServiceAuth.Tests.csproj" />
     <Project Path="tests/Integration.EventBus.Tests/Integration.EventBus.Tests.csproj" />
     <Project Path="tests/Processing.Rules.Tests/Processing.Rules.Tests.csproj" />

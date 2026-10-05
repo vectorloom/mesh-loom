@@ -8,7 +8,8 @@ using Orders.Contracts;
 namespace Storefront.Web.Tests.Support;
 
 /// <summary>A request a fake API received, captured eagerly (the request is disposed).</summary>
-public sealed record SeenRequest(HttpMethod Method, string PathAndQuery, string? Authorization, string Body);
+/// <param name="HeaderNames">Every request header's name (Milestone 6: the internal-key guard).</param>
+public sealed record SeenRequest(HttpMethod Method, string PathAndQuery, string? Authorization, string Body, IReadOnlyCollection<string>? HeaderNames = null);
 
 /// <summary>Shared by both fakes: records requests and lets a test override any answer.</summary>
 public abstract class FakeApi : HttpMessageHandler
@@ -44,7 +45,8 @@ public abstract class FakeApi : HttpMessageHandler
             request.Method,
             request.RequestUri!.PathAndQuery,
             request.Headers.Authorization?.ToString(),
-            request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken));
+            request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken),
+            request.Headers.Select(h => h.Key).ToList());
         _requests.Enqueue(seen);
 
         if (Delay > TimeSpan.Zero)

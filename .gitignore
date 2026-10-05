@@ -35,3 +35,6 @@ TestResults/
 *.dmp
 *.stackdump
 tmp/
+
+## Screenshots from tools/storefront-clickthrough (dotnet run BrowserFlows.cs)
+tools/storefront-clickthrough/out/
