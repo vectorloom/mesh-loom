@@ -56,6 +56,17 @@ public static class ObservabilityExtensions
         configure?.Invoke(options);
         var exporters = TelemetryExporters.From(builder.Configuration);
 
+        // Whether incoming traceparent is continued (default yes; a public-facing host in Azure
+        // turns it off, see IncomingTraceContext).
+        if (builder.Configuration.GetValue(IncomingTraceContext.AcceptKey, true))
+        {
+            IncomingTraceContext.RestoreDefault();
+        }
+        else
+        {
+            builder.Services.AddSingleton(IncomingTraceContext.Ignore());
+        }
+
         // The Azure SDKs publish their spans through ActivitySource only with this switch on.
         AppContext.SetSwitch("Azure.Experimental.EnableActivitySource", true);
 

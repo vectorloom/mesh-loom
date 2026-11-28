@@ -1,3 +1,4 @@
+using BuildingBlocks.Observability;
 using BuildingBlocks.ServiceAuth;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
@@ -14,8 +15,10 @@ public static class ShipmentEndpoints
             CreateShipmentRequest request,
             IValidator<CreateShipmentRequest> validator,
             ShipmentService shipments,
+            ILogger<ShipmentService> logger,
             CancellationToken cancellationToken) =>
         {
+            using var orderScope = logger.BeginOrderScope(request.OrderId);
             var validation = await validator.ValidateAsync(request, cancellationToken);
             if (!validation.IsValid)
             {
@@ -23,6 +26,7 @@ public static class ShipmentEndpoints
             }
 
             var response = await shipments.CreateAsync(request, cancellationToken);
+            logger.LogInformation("Shipment {ShipmentId} for order {OrderId}: {ShipmentStatus}.", response.Id, request.OrderId, response.Status);
             return Results.Ok(response);
         })
         .RequireAuthorization(InternalServiceAuthDefaults.PolicyName)
@@ -34,9 +38,12 @@ public static class ShipmentEndpoints
         group.MapPost("/shipments/by-order/{orderId:guid}/cancel", async (
             Guid orderId,
             ShipmentService shipments,
+            ILogger<ShipmentService> logger,
             CancellationToken cancellationToken) =>
         {
+            using var orderScope = logger.BeginOrderScope(orderId);
             var response = await shipments.CancelByOrderAsync(orderId, cancellationToken);
+            logger.LogInformation("Cancellation for order {OrderId}: {Cancelled}.", orderId, response is null ? "conflict" : "done");
             return response is null
                 ? Results.Problem(
                     statusCode: StatusCodes.Status409Conflict,

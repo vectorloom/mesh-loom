@@ -24,7 +24,7 @@ public sealed class StorefrontEndToEndCollection : ICollectionFixture<E2ELockFix
 /// </summary>
 [Collection(StorefrontEndToEndCollection.Name)]
 [Trait("Category", "E2E")]
-public sealed partial class StorefrontEndToEndTests
+public sealed partial class StorefrontEndToEndTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private static readonly TimeSpan SagaTimeout = TimeSpan.FromSeconds(90);
     private static readonly string[] Terminal = ["Completed", "Failed", "Compensated"];
@@ -183,7 +183,9 @@ public sealed partial class StorefrontEndToEndTests
         public async Task<JsonElement> AddToCartAsync(Guid productId, int quantity) =>
             await SendAsync(HttpMethod.Post, "/api/cart/items", new { productId, quantity }, HttpStatusCode.OK);
 
-        public async Task<Guid> CheckoutAsync()
+        /// <param name="traceParent">Milestone 6: sent with the checkout request, so the test
+        /// knows the order's TraceId (the Storefront accepts incoming trace context locally).</param>
+        public async Task<Guid> CheckoutAsync(string? traceParent = null)
         {
             // The checkout page renders the token the Vue code sends, like a real visit.
             var page = await Http.GetAsync("/checkout");
@@ -192,7 +194,7 @@ public sealed partial class StorefrontEndToEndTests
             {
                 paymentMethodToken = "pm_test_visa",
                 shipping = new { recipientName = "E2E Tester", address = "1 Test Lane, Springfield" },
-            }, HttpStatusCode.Created);
+            }, HttpStatusCode.Created, traceParent);
             return result.GetProperty("orderId").GetGuid();
         }
 
@@ -218,11 +220,16 @@ public sealed partial class StorefrontEndToEndTests
 
         public void Dispose() => Http.Dispose();
 
-        private async Task<JsonElement> SendAsync(HttpMethod method, string url, object body, HttpStatusCode expected)
+        private async Task<JsonElement> SendAsync(HttpMethod method, string url, object body, HttpStatusCode expected, string? traceParent = null)
         {
             var page = await Http.GetStringAsync("/cart");
             using var request = new HttpRequestMessage(method, url) { Content = JsonContent.Create(body) };
             request.Headers.Add("X-CSRF-TOKEN", MetaToken().Match(page).Groups[1].Value);
+            if (traceParent is not null)
+            {
+                request.Headers.Add("traceparent", traceParent);
+            }
+
             using var response = await Http.SendAsync(request);
             var text = await response.Content.ReadAsStringAsync();
             Assert.True(response.StatusCode == expected, $"{method} {url}: {(int)response.StatusCode} {text}");

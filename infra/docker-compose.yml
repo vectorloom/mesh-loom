@@ -600,6 +600,10 @@ services:
       # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: Storefront.Web
+      # Continue a caller's traceparent: fine locally (the E2E tests send one to know the order's
+      # TraceId). A public-facing Storefront in Azure sets this to false, so internet callers can't
+      # choose trace ids, sampling or baggage (docs/architecture.md section 16).
+      Observability__AcceptIncomingTraceContext: "true"
       ConnectionStrings__StorefrontIdentity: "Server=sqlserver,1433;Database=StorefrontIdentity;User Id=storefront_svc;Password=${STOREFRONT_SVC_PASSWORD:?STOREFRONT_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InventoryApi__BaseUrl: http://inventory-api:8080
       OrdersApi__BaseUrl: http://orders-api:8080

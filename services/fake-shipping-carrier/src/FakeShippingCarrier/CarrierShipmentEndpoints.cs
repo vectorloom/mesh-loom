@@ -1,3 +1,4 @@
+using BuildingBlocks.Observability;
 using BuildingBlocks.ServiceAuth;
 using FakeShippingCarrier.Contracts;
 using FluentValidation;
@@ -17,8 +18,10 @@ public static class CarrierShipmentEndpoints
             IValidator<CreateCarrierShipmentRequest> validator,
             CarrierShipmentService carrier,
             IOptionsMonitor<ShippingCarrierOptions> options,
+            ILogger<CarrierShipmentService> logger,
             CancellationToken cancellationToken) =>
         {
+            using var orderScope = Guid.TryParse(request.OrderReference, out var orderId) ? logger.BeginOrderScope(orderId) : null;
             if (!httpRequest.Headers.TryGetValue(IdempotencyKeyHeader, out var values) || string.IsNullOrWhiteSpace(values.FirstOrDefault()))
             {
                 return Results.Problem(

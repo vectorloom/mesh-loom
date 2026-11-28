@@ -21,6 +21,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- A Serilog sink for the log-scope tests (Milestone 6 part 5). -->
+    <Compile Include="..\..\..\shared-building-blocks\tests\LogEventCapture.cs" Link="LogEventCapture.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 

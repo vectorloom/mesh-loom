@@ -1,3 +1,4 @@
+using BuildingBlocks.Observability;
 using BuildingBlocks.ServiceAuth;
 using FluentValidation;
 using Inventory.Contracts;
@@ -12,8 +13,10 @@ public static class ReservationEndpoints
             ReserveStockRequest request,
             IValidator<ReserveStockRequest> validator,
             ReservationService reservations,
+            ILogger<ReservationService> logger,
             CancellationToken cancellationToken) =>
         {
+            using var orderScope = logger.BeginOrderScope(request.OrderId);
             var validation = await validator.ValidateAsync(request, cancellationToken);
             if (!validation.IsValid)
             {
@@ -21,6 +24,7 @@ public static class ReservationEndpoints
             }
 
             var outcome = await reservations.ReserveAsync(request, cancellationToken);
+            logger.LogInformation("Reservation for order {OrderId}: {ReservationOutcome}.", request.OrderId, outcome.GetType().Name);
             return outcome switch
             {
                 ReserveOutcome.Success success => Results.Ok(success.Result),
@@ -44,9 +48,12 @@ public static class ReservationEndpoints
         group.MapPost("/reservations/by-order/{orderId:guid}/release", async (
             Guid orderId,
             ReservationService reservations,
+            ILogger<ReservationService> logger,
             CancellationToken cancellationToken) =>
         {
+            using var orderScope = logger.BeginOrderScope(orderId);
             var outcome = await reservations.ReleaseByOrderAsync(orderId, cancellationToken);
+            logger.LogInformation("Release for order {OrderId}: {ReleaseOutcome}.", orderId, outcome.GetType().Name);
             return outcome switch
             {
                 ReleaseOutcome.Success success => Results.Ok(success.Result),

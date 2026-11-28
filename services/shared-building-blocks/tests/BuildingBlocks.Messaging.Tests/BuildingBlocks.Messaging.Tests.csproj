@@ -25,6 +25,8 @@
   <ItemGroup>
     <!-- StubApiHandler and RecordedRequest, shared with the worker test projects. -->
     <Compile Include="..\WorkerTestSupport.cs" Link="WorkerTestSupport.cs" />
+    <!-- An ActivityListener, so MassTransit creates its spans in the order-tag tests. -->
+    <Compile Include="..\ActivityCapture.cs" Link="ActivityCapture.cs" />
   </ItemGroup>
 
   <ItemGroup>

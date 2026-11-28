@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="Testcontainers.MsSql" />
     <!-- Overrides Testcontainers' own SSH.NET pin (see Directory.Packages.props) — a known
@@ -31,6 +32,8 @@
     <!-- Pinned container image tags, shared with the other services' fixtures and kept in step
          with infra/docker-compose.yml. -->
     <Compile Include="..\..\..\shared-building-blocks\tests\TestImages.cs" Link="TestImages.cs" />
+    <!-- A Serilog sink for the log-scope tests (Milestone 6 part 5). -->
+    <Compile Include="..\..\..\shared-building-blocks\tests\LogEventCapture.cs" Link="LogEventCapture.cs" />
   </ItemGroup>
 
   <ItemGroup>

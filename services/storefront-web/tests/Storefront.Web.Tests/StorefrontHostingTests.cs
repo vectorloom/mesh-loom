@@ -34,6 +34,10 @@ public sealed class StorefrontHostingTests
         Assert.DoesNotContain("INTERNAL_API_KEY", service);
         Assert.DoesNotContain("InternalAuth", service);
         Assert.Contains("/health/ready", service);
+
+        // Milestone 6: incoming trace context is accepted locally, as an explicit setting (false
+        // for a public-facing Storefront in Azure).
+        Assert.Contains("Observability__AcceptIncomingTraceContext: \"true\"", service);
     }
 
     /// <summary>The lines of one service in infra/docker-compose.yml.</summary>

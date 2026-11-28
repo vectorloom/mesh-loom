@@ -19,14 +19,21 @@ docker compose -f infra/docker-compose.yml down -v
 
 The compose stack exposes the following local development endpoints:
 
-- Seq UI: http://localhost:8080
-- Seq ingestion: tcp://localhost:5341
-- Aspire Dashboard: http://localhost:18888
-- Aspire OTLP endpoint: http://localhost:18889
+- Seq UI: http://localhost:8080 (sign in as `admin` with `SEQ_ADMIN_PASSWORD`): every service's logs, and every trace's spans
+- Seq ingestion: http://localhost:5341
+- Aspire Dashboard: http://localhost:18888 (no sign-in locally): Traces, Structured logs, Metrics
+- OpenTelemetry Collector, OTLP in: gRPC http://localhost:4317, HTTP http://localhost:4318. Every service sends its traces, metrics and logs here; the collector forwards them to the dashboard and the traces to Seq as well. For a `dotnet run` outside compose, set `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317`. See [docs/architecture.md](docs/architecture.md) section 16
 - Service Bus emulator connection string: `Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true`
 - Event Grid emulator (namespace endpoint): http://localhost:6500. Orders.Api publishes CloudEvents to the namespace topic `order-events`, which has a pull (queue) subscription `notifications` and a push subscription to the analytics stand-in below (`infra/eventgrid-config/appsettings.json`). Use the `Azure.Messaging.EventGrid.Namespaces` clients with any `AzureKeyCredential`; the emulator ignores the key. It keeps events in memory only, so restarting it loses pending ones. See [docs/architecture.md](docs/architecture.md) sections 2 and 2b.
 - Analytics sink (an HTTP echo container standing in for Event Hubs): http://localhost:6501. Every event pushed to it shows up in `docker logs mesh-loom-analytics-sink`.
 - Azurite (the Durable Functions storage for the fulfillment saga): blobs, queues and tables on http://localhost:10000, 10001 and 10002, account `devstoreaccount1` with Azurite's well-known development key.
+
+### Find an order's trace (Milestone 6)
+
+One order is one trace, from the Storefront's checkout to its last status update, across every service it touches ([docs/architecture.md](docs/architecture.md) section 16).
+
+- **From an OrderId** (the order page's address is `/orders/<OrderId>`): in Seq, search `OrderId = '<OrderId>'` for the order's log lines from every service, open one and copy its `@TraceId`. `@TraceId = '<TraceId>'` then lists every span and log line of the order. Open the same trace in the Aspire dashboard: **Traces**, filter by the TraceId, or go straight to http://localhost:18888/traces/detail/<TraceId> for the waterfall.
+- **From a dead-lettered message:** its `Diagnostic-Id` application property is a W3C traceparent, `00-<TraceId>-<SpanId>-01`; the TraceId is the 32 hex digits after `00-`. Search Seq and open the dashboard with it as above. The message body has the OrderId too. The full runbook is in [docs/architecture.md](docs/architecture.md) section 10.
 
 ### The Storefront (Milestone 5)
 
@@ -62,7 +69,7 @@ No secret values are committed. Supply these yourself:
 | Secret | Used by | docker compose | Local `dotnet run` (user-secrets) |
 |---|---|---|---|
 | `INTERNAL_API_KEY` / `InternalAuth:ApiKey` | Orders.Api, Inventory.Api, Shipping.Api, FakePaymentGateway, FakeShippingCarrier (validate it); Workers.Inventory, Workers.Payment, Workers.Shipping, OrderFulfillment.Orchestrator (send it) | `INTERNAL_API_KEY=` in `infra/.env` | `dotnet user-secrets set "InternalAuth:ApiKey" "<value>" --project services/<service>/src/<Project>`, same value in every service |
-| `SEQ_ADMIN_PASSWORD` | Seq UI admin (http://localhost:8080) | `SEQ_ADMIN_PASSWORD=` in `infra/.env`; applied only on first run against an empty `seq-data` volume, and Seq asks for a new password at first login | not used |
+| `SEQ_ADMIN_PASSWORD` | Seq UI admin (http://localhost:8080) | `SEQ_ADMIN_PASSWORD=` in `infra/.env`; compose hands it to Seq as a first-run password hash, so `admin` signs in with it directly, with no password change asked. It applies only on the first run against an empty `seq-data` volume: an existing volume keeps the password it has (`docker compose down -v` resets it, along with all other local data) | not used |
 | `MSSQL_SA_PASSWORD` | SQL Server `sa`: only the `sql-init` job and the Service Bus emulator's own database | `MSSQL_SA_PASSWORD=` in `infra/.env` | not used |
 | `ORDERS_SVC_PASSWORD` / `ConnectionStrings:OrdersDb` | Orders.Api (`orders_svc` login) | `ORDERS_SVC_PASSWORD=` in `infra/.env`; compose builds the connection string | `dotnet user-secrets set "ConnectionStrings:OrdersDb" "Server=localhost,1433;Database=OrdersDb;User Id=orders_svc;Password=<value>;TrustServerCertificate=True" --project services/orders-api/src/Orders.Api` |
 | `INVENTORY_SVC_PASSWORD` / `ConnectionStrings:InventoryDb` | Inventory.Api (`inventory_svc` login) | `INVENTORY_SVC_PASSWORD=` in `infra/.env` | `dotnet user-secrets set "ConnectionStrings:InventoryDb" "Server=localhost,1433;Database=InventoryDb;User Id=inventory_svc;Password=<value>;TrustServerCertificate=True" --project services/inventory-api/src/Inventory.Api` |

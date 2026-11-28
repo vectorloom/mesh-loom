@@ -301,6 +301,26 @@ public class ArrangeShipmentConsumerTests
         Assert.All(consumerLines, e => Assert.Equal(command.OrderId, e.ScopeValue("OrderId")));
     }
 
+    /// <summary>Milestone 6 part 5: the booking carries the OrderId as the shipper's reference
+    /// (CreateCarrierShipmentRequest.OrderReference), so the carrier can log under it. The
+    /// idempotency key stays the ShipmentId.</summary>
+    [Fact]
+    public async Task CarrierBooking_CarriesTheOrderIdAsOrderReference()
+    {
+        await using var host = await WorkerTestHost.StartAsync();
+        var command = NewCommand();
+        var shipmentId = Guid.NewGuid();
+        RespondWithShipment(host, command, shipmentId);
+        host.Carrier.Respond = (_, _, _) => Task.FromResult(Booking(shipmentId, "FSC100000000002"));
+
+        await host.DeliverAsync(command);
+
+        var booking = Assert.Single(host.Carrier.Requests);
+        Assert.Equal(shipmentId.ToString(), booking.IdempotencyKey);
+        using var body = JsonDocument.Parse(booking.Body);
+        Assert.Equal(command.OrderId.ToString(), body.RootElement.GetProperty("orderReference").GetString());
+    }
+
     private static ArrangeShipment NewCommand()
     {
         var orderId = Guid.NewGuid();

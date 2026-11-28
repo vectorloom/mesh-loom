@@ -41,6 +41,47 @@ public sealed class ObservabilityTests
         Assert.Equal(trace, ActivityContext.Parse(sent.Headers["traceparent"], null).TraceId);
     }
 
+    /// <summary>Observability:AcceptIncomingTraceContext = false (a public-facing host in Azure):
+    /// the caller's traceparent is ignored, the request starts its own trace, and the outgoing call
+    /// still carries that new trace downstream.</summary>
+    [Fact]
+    public async Task WithIncomingTraceContextOff_ARequestStartsItsOwnTrace_AndStillPropagatesIt()
+    {
+        await using var app = await ObservedApp.StartAsync(new Dictionary<string, string?> { [IncomingTraceContext.AcceptKey] = "false" });
+        var callerTrace = ActivityTraceId.CreateRandom();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/call");
+        request.Headers.Add("traceparent", $"00-{callerTrace}-{ActivitySpanId.CreateRandom()}-01");
+        request.Headers.Add("baggage", "tenant=injected");
+
+        await app.Client.SendAsync(request);
+
+        var spans = await app.WaitForSpansAsync(s => s.Any(a => a.DisplayName == "GET /call"));
+        var server = spans.Single(a => a.DisplayName == "GET /call");
+        Assert.NotEqual(callerTrace, server.TraceId);
+        Assert.Equal(default, server.ParentSpanId);
+        Assert.Empty(server.Baggage);
+        var sent = Assert.Single(app.Downstream.Requests);
+        Assert.Equal(server.TraceId, ActivityContext.Parse(sent.Headers["traceparent"], null).TraceId);
+    }
+
+    [Fact]
+    public async Task ByDefault_IncomingTraceContextIsAccepted_EvenAfterAHostThatTurnedItOff()
+    {
+        await using (await ObservedApp.StartAsync(new Dictionary<string, string?> { [IncomingTraceContext.AcceptKey] = "false" }))
+        {
+        }
+
+        await using var app = await ObservedApp.StartAsync();
+        var callerTrace = ActivityTraceId.CreateRandom();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/call");
+        request.Headers.Add("traceparent", $"00-{callerTrace}-{ActivitySpanId.CreateRandom()}-01");
+
+        await app.Client.SendAsync(request);
+
+        var spans = await app.WaitForSpansAsync(s => s.Any(a => a.DisplayName == "GET /call"));
+        Assert.Equal(callerTrace, spans.Single(a => a.DisplayName == "GET /call").TraceId);
+    }
+
     [Fact]
     public async Task HealthEndpoints_AndTheChecksTheyRun_ProduceNoSpans()
     {

@@ -65,7 +65,7 @@ public sealed class ArrangeShipmentConsumer(
         else
         {
             var outcome = await carrier.CreateShipmentAsync(
-                new CreateCarrierShipmentRequest(shipment.Id, command.RecipientName, command.ShippingAddress),
+                new CreateCarrierShipmentRequest(shipment.Id, command.RecipientName, command.ShippingAddress, OrderReference: command.OrderId.ToString()),
                 idempotencyKey: shipment.Id.ToString(),
                 cancellationToken);
 

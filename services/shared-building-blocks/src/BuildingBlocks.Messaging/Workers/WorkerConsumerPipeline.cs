@@ -98,7 +98,29 @@ public static class WorkerConsumerPipeline
         });
 
         consumerConfigurator.UseInMemoryOutbox(context);
+
+        // Milestone 6: order.id on the consume span too (the alert filter above runs under
+        // MassTransit's receive span, one level up).
+        consumerConfigurator.UseFilter(new OrderTagConsumerFilter<TConsumer>(orderIdOf));
     }
+}
+
+/// <summary>Tags the span current inside the consumer pipe (MassTransit's consume span) with
+/// order.id, from the same OrderId extractor the dead-letter alert uses.</summary>
+internal sealed class OrderTagConsumerFilter<TConsumer>(Func<ConsumeContext, Guid?> orderIdOf) : IFilter<ConsumerConsumeContext<TConsumer>>
+    where TConsumer : class
+{
+    public Task Send(ConsumerConsumeContext<TConsumer> context, IPipe<ConsumerConsumeContext<TConsumer>> next)
+    {
+        if ((orderIdOf(context) ?? context.CorrelationId) is { } orderId)
+        {
+            BuildingBlocks.Observability.MeshLoomTelemetry.TagOrder(orderId);
+        }
+
+        return next.Send(context);
+    }
+
+    public void Probe(ProbeContext context) => context.CreateFilterScope("orderTag");
 }
 
 /// <summary>The OrderId extractors of every consumer on one endpoint; the first that recognizes
