@@ -10,6 +10,18 @@
          so instead this is a direct PackageReference in just the test projects that pull in
          Testcontainers (see their .csproj files), which overrides the version normally. -->
     <PackageVersion Include="SSH.NET" Version="2026.0.0" />
+    <!-- Same pattern, Milestone 6 part 5a: Microsoft.EntityFrameworkCore.SqlServer 10.0.12 brings
+         Microsoft.Data.SqlClient 6.1.6, which brings System.Security.Cryptography.Pkcs 9.0.11,
+         affected by GHSA-846f-f764-76mx (high) and GHSA-2fmv-rv2c-59x7 (moderate). 9.0.21 is the
+         lowest fixed 9.x. A direct PackageReference in each project that references
+         EF Core SqlServer (the Inventory, Orders and Shipping *.Infrastructure projects and
+         Storefront.Web) overrides it; transitive pinning stays off (it moved unrelated versions).
+         What this fixes: the NuGet audit, and any non-ASP.NET Core consumer of these projects.
+         What it doesn't: in an ASP.NET Core host the shared framework (Microsoft.AspNetCore.App)
+         ships its own Pkcs, which wins conflict resolution, so neither 9.0.11 nor 9.0.21 is ever
+         copied to the output. The runtime fix there is a patched base image (Milestone 6 part
+         5b). Remove once EF Core/SqlClient bring a fixed Pkcs (check in the package-update step). -->
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="9.0.21" />
     <PackageVersion Include="Asp.Versioning.Http" Version="10.2.3" />
     <!-- GA client for Event Grid *namespace* topics (EventGridSenderClient/EventGridReceiverClient),
          the only kind of topic with pull delivery. It replaced Azure.Messaging.EventGrid (basic
