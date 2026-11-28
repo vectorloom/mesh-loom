@@ -2,7 +2,9 @@
 # this service's project references reach outside its own folder (seed-data, the
 # repo-wide Directory.Build.props/Directory.Packages.props), so `context: .` at the
 # repo root is required; do not build from services/inventory-api alone.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# Pinned (Milestone 6 part 5b, DockerfileImagesArePinnedTests): the SDK is global.json's version,
+# runtime 10.0.15 (digest sha256:8c6edfb2...658d).
+FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
 WORKDIR /src
 
 COPY Directory.Build.props Directory.Packages.props global.json ./
@@ -21,7 +23,9 @@ COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/sh
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/ services/shared-building-blocks/src/BuildingBlocks.Observability/
 RUN dotnet publish services/inventory-api/src/Inventory.Api/Inventory.Api.csproj -c Release -o /app
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+# Pinned (Milestone 6 part 5b): the 10.0.15 runtime, which carries the shared framework's patched
+# System.Security.Cryptography.Pkcs (digest sha256:aac50cee...fc21).
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.15 AS runtime
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app .

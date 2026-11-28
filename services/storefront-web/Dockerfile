@@ -1,10 +1,11 @@
 # Build context: repo root (see docs/coding-standards.md, "Docker build context") -- the Storefront
 # references Orders.Contracts and Inventory.Contracts plus two shared-building-blocks projects, all
 # outside services/storefront-web.
-# Both images are pinned to exact versions (Milestone 5; StorefrontHostingTests checks it): the SDK
-# satisfies global.json (10.0.303, rollForward latestFeature), the runtime matches the 10.0.12
-# packages.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.401 AS build
+# Both images are pinned to exact versions (Milestone 5; StorefrontHostingTests and, since
+# Milestone 6 part 5b, DockerfileImagesArePinnedTests check it).
+# Pinned (Milestone 6 part 5b, DockerfileImagesArePinnedTests): the SDK is global.json's version,
+# runtime 10.0.15 (digest sha256:8c6edfb2...658d).
+FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
 WORKDIR /src
 
 COPY Directory.Build.props Directory.Packages.props global.json ./
@@ -25,7 +26,9 @@ COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/sh
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/ services/shared-building-blocks/src/BuildingBlocks.Observability/
 RUN dotnet publish services/storefront-web/src/Storefront.Web/Storefront.Web.csproj -c Release -o /app
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.12 AS runtime
+# Pinned (Milestone 6 part 5b): the 10.0.15 runtime, which carries the shared framework's patched
+# System.Security.Cryptography.Pkcs (digest sha256:aac50cee...fc21).
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.15 AS runtime
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app .

@@ -1,7 +1,9 @@
 # Build context: repo root (see docs/coding-standards.md, "Docker build context") -- this
 # service references Orders.Contracts plus three shared-building-blocks projects, all outside
 # services/order-fulfillment-orchestrator.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# Pinned (Milestone 6 part 5b, DockerfileImagesArePinnedTests): the SDK is global.json's version,
+# runtime 10.0.15 (digest sha256:8c6edfb2...658d).
+FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
 WORKDIR /src
 
 COPY Directory.Build.props Directory.Packages.props global.json ./
@@ -22,10 +24,11 @@ COPY services/shared-building-blocks/src/Integration.EventBus/ services/shared-b
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/ services/shared-building-blocks/src/BuildingBlocks.Observability/
 RUN dotnet publish services/order-fulfillment-orchestrator/src/OrderFulfillment.Orchestrator/OrderFulfillment.Orchestrator.csproj -c Release -o /home/site/wwwroot
 
-# The Functions host (v4) with the .NET 10 isolated worker runtime, pinned like every other image
-# (4.1055.150-0 is what 4-dotnet-isolated10.0 pointed to when pinned in Milestone 4, digest
-# sha256:0bef6176...0b56). The host listens on port 80; curl is in the image.
-FROM mcr.microsoft.com/azure-functions/dotnet-isolated:4.1055.150-0-dotnet-isolated10.0 AS runtime
+# The Functions host (v4) with the .NET 10 isolated worker runtime, pinned like every other image.
+# 4.1055.150-0 (pinned in Milestone 4) carried .NET 10.0.12; Milestone 6 part 5b moved to
+# 4.1055.300-12, the newest build of the same host line, which carries 10.0.15 (digest
+# sha256:b3594abc...f8b1). The host listens on port 80; curl is in the image.
+FROM mcr.microsoft.com/azure-functions/dotnet-isolated:4.1055.300-12-dotnet-isolated10.0 AS runtime
 ENV AzureWebJobsScriptRoot=/home/site/wwwroot \
     AzureFunctionsJobHost__Logging__Console__IsEnabled=true
 COPY --from=build /home/site/wwwroot /home/site/wwwroot
