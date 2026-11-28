@@ -3,3 +3,5 @@
 *.cs text diff=csharp
 *.sln text eol=crlf
 *.slnx text eol=crlf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf

@@ -16,9 +16,10 @@ public sealed class HostingConfigurationTests
     {
         var dockerfile = File.ReadAllText(Path.Combine(RepoRoot, "services", "order-fulfillment-orchestrator", "Dockerfile"));
 
-        // A full host version, not the floating 4-dotnet-isolated10.0 tag.
+        // A full host version, not the floating 4-dotnet-isolated10.0 tag. \r? because a Multiline $
+        // only matches before \n, and a CRLF checkout leaves a \r there.
         Assert.Matches(
-            new Regex(@"^FROM mcr\.microsoft\.com/azure-functions/dotnet-isolated:4\.\d+\.\d+-\d+-dotnet-isolated10\.0 AS runtime$", RegexOptions.Multiline),
+            new Regex(@"^FROM mcr\.microsoft\.com/azure-functions/dotnet-isolated:4\.\d+\.\d+-\d+-dotnet-isolated10\.0 AS runtime\r?$", RegexOptions.Multiline),
             dockerfile);
     }
 
