@@ -17,9 +17,14 @@ public sealed class DownstreamApiException(
     string operation,
     HttpStatusCode statusCode,
     IReadOnlyList<string> invalidFields,
-    IReadOnlyList<PriceChange>? priceChanges = null)
+    IReadOnlyList<PriceChange>? priceChanges = null,
+    string? problemType = null)
     : Exception($"{api} {operation} failed with {(int)statusCode} {statusCode}.")
 {
+    /// <summary>Milestone 6b: the ProblemDetails type of a 409 or 422, so the BFF can tell Orders.Api's
+    /// problems apart (only the type, never its text).</summary>
+    public string? ProblemType { get; } = problemType;
+
     public string Api { get; } = api;
 
     public HttpStatusCode StatusCode { get; } = statusCode;
@@ -43,37 +48,45 @@ public sealed class DownstreamApiException(
 
         IReadOnlyList<string> fields = [];
         IReadOnlyList<PriceChange> priceChanges = [];
+        string? problemType = null;
         if (response.StatusCode == HttpStatusCode.BadRequest)
         {
             fields = await ReadInvalidFieldsAsync(response, cancellationToken);
         }
-        else if (response.StatusCode == HttpStatusCode.Conflict)
+        else if (response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.UnprocessableEntity)
         {
-            priceChanges = await ReadPriceChangesAsync(response, cancellationToken);
+            (problemType, priceChanges) = await ReadProblemAsync(response, cancellationToken);
         }
 
-        throw new DownstreamApiException(api, operation, response.StatusCode, fields, priceChanges);
+        throw new DownstreamApiException(api, operation, response.StatusCode, fields, priceChanges, problemType);
     }
 
-    /// <summary>The changed lines of a price-changed problem, or none for any other 409 (or one
-    /// that can't be read).</summary>
-    private static async Task<IReadOnlyList<PriceChange>> ReadPriceChangesAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    /// <summary>A 409's or 422's problem type and, for price-changed, its changed lines; nothing
+    /// for a body that can't be read.</summary>
+    private static async Task<(string? Type, IReadOnlyList<PriceChange> PriceChanges)> ReadProblemAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         try
         {
             using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
             var root = document.RootElement;
-            return root.ValueKind == JsonValueKind.Object
-                   && root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
-                   && type.GetString() == OrderProblemTypes.PriceChanged
-                   && root.TryGetProperty(OrderProblemExtensions.PriceChanges, out var changes)
-                   && changes.ValueKind == JsonValueKind.Array
-                ? changes.Deserialize<List<PriceChange>>(JsonSerializerOptions.Web) ?? []
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("type", out var typeElement)
+                || typeElement.ValueKind != JsonValueKind.String)
+            {
+                return (null, []);
+            }
+
+            var type = typeElement.GetString();
+            var changes = type == OrderProblemTypes.PriceChanged
+                          && root.TryGetProperty(OrderProblemExtensions.PriceChanges, out var list)
+                          && list.ValueKind == JsonValueKind.Array
+                ? list.Deserialize<List<PriceChange>>(JsonSerializerOptions.Web) ?? []
                 : [];
+            return (type, changes);
         }
         catch (JsonException)
         {
-            return [];
+            return (null, []);
         }
     }
 

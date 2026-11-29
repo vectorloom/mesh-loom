@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using MediatR;
+using Microsoft.AspNetCore.Mvc;
 using Orders.Api.Auth;
+using Orders.Api.Idempotency;
 using Orders.Contracts;
 
 namespace Orders.Api.Orders;
@@ -11,12 +13,26 @@ public static class OrderEndpoints
     {
         group.MapPost("/orders", async (
             CreateOrderRequest request,
+            [FromHeader(Name = IdempotencyOptions.HeaderName)] string? idempotencyKey,
             ClaimsPrincipal user,
+            HttpContext httpContext,
             ISender mediator,
             CancellationToken cancellationToken) =>
         {
-            var response = await mediator.Send(new CreateOrderCommand(request, user.PartnerClientId()), cancellationToken);
-            return Results.Created($"/v1/orders/{response.OrderId}", response);
+            var result = await mediator.Send(new CreateOrderCommand(request, user.PartnerClientId(), idempotencyKey), cancellationToken);
+            if (result.Body is null)
+            {
+                return Results.Created(result.Location, result.Order);
+            }
+
+            // With a key, the first response and every replay are the same stored bytes.
+            httpContext.Response.Headers.Location = result.Location;
+            if (result.Replayed)
+            {
+                httpContext.Response.Headers[IdempotencyOptions.ReplayedHeaderName] = "true";
+            }
+
+            return Results.Content(result.Body, "application/json; charset=utf-8", System.Text.Encoding.UTF8, result.StatusCode);
         })
         .WithName("CreateOrder")
         .WithSummary("Places an order, priced from Inventory.Api (a price that isn't the current one is a 409, an unknown product a 422). Persists it as Pending and enqueues both integration-event outboxes in the same transaction.")

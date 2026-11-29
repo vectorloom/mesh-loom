@@ -57,8 +57,8 @@ public class FraudCheckTests(OrdersApiFixture fixture)
 
         await using var transaction = await db.Database.BeginTransactionAsync();
 
-        var flagged = await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), HighValue)));
-        var normal = await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), 50m)));
+        var flagged = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), HighValue)))).Order;
+        var normal = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), 50m)))).Order;
 
         Assert.Equal("PendingReview", flagged.Status);
         Assert.Equal("Pending", normal.Status);

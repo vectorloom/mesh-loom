@@ -91,7 +91,7 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_mastercard", Shipping));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
 
-        // A failing checkout logs too (downstream 503 after the retries are off for POST).
+        // A failing checkout logs too (downstream 503 on every attempt, retries included).
         factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
         try
         {
@@ -113,28 +113,41 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         Assert.DoesNotContain(logs, e => $"{e.Message} {e.Exception} {e.Properties}".Contains("pm_test_master", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The Milestone 6 part 0 guard, turned around by Milestone 6b part 3 (docs/architecture.md
+    /// section 18): POST /v1/orders used to be sent exactly once because it had no idempotency key.
+    /// Now it always carries the checkout attempt's Idempotency-Key, so the pipeline retries it like
+    /// any call, every attempt with the same key, and a 503 that clears places one order.
+    /// </summary>
     [Fact]
-    public async Task Checkout_DoesNotRetryThePost_WhichHasNoIdempotencyKey()
+    public async Task Checkout_RetriesThePost_WithTheSameIdempotencyKey()
     {
         var item = factory.Inventory.Add("Jigsaw", 55m);
         using var browser = factory.Browser();
         await browser.RegisterAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
         var postsBefore = factory.Orders.OrderCalls.Count(r => r.Method == HttpMethod.Post);
-        factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
+        var placedBefore = factory.Orders.Placed.Count;
+        var attempts = 0;
+        factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" && Interlocked.Increment(ref attempts) == 1
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : null;
+        HttpResponseMessage response;
         try
         {
-            var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
-
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
         }
         finally
         {
             factory.Orders.Override = null;
         }
 
-        Assert.Equal(postsBefore + 1, factory.Orders.OrderCalls.Count(r => r.Method == HttpMethod.Post));
-        Assert.Single((await browser.Http.GetFromJsonAsync<CartView>("/api/cart"))!.Lines); // kept for another try
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var posts = factory.Orders.OrderCalls.Where(r => r.Method == HttpMethod.Post).Skip(postsBefore).ToList();
+        Assert.Equal(2, posts.Count);
+        Assert.NotNull(posts[0].IdempotencyKey);
+        Assert.Equal(posts[0].IdempotencyKey, posts[1].IdempotencyKey);
+        Assert.Equal(placedBefore + 1, factory.Orders.Placed.Count);
     }
 
     [Fact]

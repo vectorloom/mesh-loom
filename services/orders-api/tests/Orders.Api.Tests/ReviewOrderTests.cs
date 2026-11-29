@@ -60,8 +60,8 @@ public class ReviewOrderTests(OrdersApiFixture fixture)
 
         await using var transaction = await db.Database.BeginTransactionAsync();
 
-        var approved = await mediator.Send(new CreateOrderCommand(Request(NewCustomer())));
-        var rejected = await mediator.Send(new CreateOrderCommand(Request(NewCustomer())));
+        var approved = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer())))).Order;
+        var rejected = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer())))).Order;
         Assert.Equal("PendingReview", approved.Status);
         Assert.Equal("PendingReview", rejected.Status);
 

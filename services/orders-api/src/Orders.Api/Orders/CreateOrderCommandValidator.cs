@@ -36,6 +36,14 @@ public class CreateOrderCommandValidator : AbstractValidator<CreateOrderCommand>
             item.RuleFor(i => i.UnitPrice).GreaterThan(0);
         });
 
+        // Milestone 6b: an Idempotency-Key header, when sent, must be a usable key (1-64 of
+        // A-Z a-z 0-9 - _ . :). Absent is fine; present but empty or malformed is a 400.
+        RuleFor(c => c.IdempotencyKey)
+            .Must(key => key is null || Idempotency.IdempotencyOptions.IsValidKey(key))
+            .WithName(Idempotency.IdempotencyOptions.HeaderName)
+            .OverridePropertyName(Idempotency.IdempotencyOptions.HeaderName)
+            .WithMessage($"The {Idempotency.IdempotencyOptions.HeaderName} header must be {Idempotency.IdempotencyOptions.Rule}");
+
         RuleFor(c => c.Request.PaymentMethodToken)
             .NotEmpty()
             .MaximumLength(PaymentMethodTokenMaxLength);

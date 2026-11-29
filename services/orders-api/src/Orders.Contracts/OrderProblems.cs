@@ -22,6 +22,10 @@ public static class OrderProblemTypes
     /// <summary>503: Orders.Api couldn't read current prices from Inventory.Api, so it placed
     /// nothing (it never falls back to the prices it was sent). Safe to retry.</summary>
     public const string PricingUnavailable = Base + "pricing-unavailable.md";
+
+    /// <summary>422: this client already used the Idempotency-Key for a different request body.
+    /// Nothing was written; use a new key for a new order.</summary>
+    public const string IdempotencyKeyReused = Base + "idempotency-key-reused.md";
 }
 
 /// <summary>The extension member names on those problems (camelCase, as serialized).</summary>

@@ -23,6 +23,11 @@ public sealed class FakeInventoryApi : HttpMessageHandler
 
     public int BatchCalls => _batchCalls;
 
+    /// <summary>Runs before a batch read is answered: Orders.Api has looked up the request's
+    /// Idempotency-Key by then and will insert its own next, so a test can plant a competing
+    /// request's record here, in between.</summary>
+    public Func<Task>? BeforeBatchAnswer { get; set; }
+
     /// <summary>A new product at <paramref name="price"/>; returns its id.</summary>
     public Guid Add(decimal price)
     {
@@ -36,26 +41,31 @@ public sealed class FakeInventoryApi : HttpMessageHandler
     /// <summary>An order line for a new product at <paramref name="price"/>, sent at that price.</summary>
     public CreateOrderLineItemRequest Line(decimal price, int quantity = 1) => new(Add(price), quantity, price);
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         if (Outage is { } outage)
         {
-            return Task.FromResult(outage());
+            return outage();
         }
 
         var uri = request.RequestUri!;
         if (uri.AbsolutePath == "/" + ProductBatch.Route)
         {
             Interlocked.Increment(ref _batchCalls);
+            if (BeforeBatchAnswer is { } before)
+            {
+                await before();
+            }
+
             var ids = (System.Web.HttpUtility.ParseQueryString(uri.Query)["ids"] ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries)
                 .Select(Guid.Parse)
                 .ToHashSet();
             var found = ids.Where(Products.ContainsKey).Select(id => Products[id]).ToList();
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(found) });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(found) };
         }
 
-        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        return new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 
     protected override void Dispose(bool disposing)

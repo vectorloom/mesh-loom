@@ -87,12 +87,12 @@ builder.Services.AddSingleton<PartnerTokenProvider>();
 builder.Services.AddTransient<PartnerTokenHandler>();
 builder.Services.AddDownstreamApiClient<InventoryApiClient>("InventoryApi:BaseUrl", builder.Configuration, o => o.SendInternalApiKey = false);
 builder.Services.AddDownstreamApiClient<PartnerTokenClient>("OrdersApi:BaseUrl", builder.Configuration, o => o.SendInternalApiKey = false);
-builder.Services.AddDownstreamApiClient<OrdersApiClient>("OrdersApi:BaseUrl", builder.Configuration, o =>
-    {
-        o.SendInternalApiKey = false;
-        o.RetryUnsafeMethods = false; // POST /v1/orders has no idempotency key
-    })
+// Milestone 6b: POST /v1/orders is retried like any other call now (RetryUnsafeMethods left at its
+// default, true): it always carries the checkout attempt's Idempotency-Key (CheckoutAttempt), so a
+// retry after a lost response replays the order instead of placing a second one.
+builder.Services.AddDownstreamApiClient<OrdersApiClient>("OrdersApi:BaseUrl", builder.Configuration, o => o.SendInternalApiKey = false)
     .AddHttpMessageHandler<PartnerTokenHandler>();
+builder.Services.AddScoped<CheckoutAttempt>();
 
 // --- MVC pages and the /api controllers; every unsafe request needs an antiforgery token ---
 builder.Services.AddAntiforgery(options =>

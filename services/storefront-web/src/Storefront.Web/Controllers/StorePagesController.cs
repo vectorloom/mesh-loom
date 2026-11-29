@@ -13,14 +13,20 @@ public sealed record OrderPageModel(Guid OrderId, IReadOnlyDictionary<Guid, stri
 /// loads, not a SPA). Browsing and the cart are anonymous; checkout and the order pages need a
 /// signed-in customer.
 /// </summary>
-public sealed class StorePagesController(OrdersApiClient orders, InventoryApiClient inventory) : Controller
+public sealed class StorePagesController(OrdersApiClient orders, InventoryApiClient inventory, Checkout.CheckoutAttempt checkoutAttempt) : Controller
 {
     [HttpGet("/cart")]
     public IActionResult Cart() => View();
 
+    /// <summary>Starts the checkout attempt (its Idempotency-Key) here rather than at the POST, so
+    /// concurrent POSTs from a double click find the same key in the session.</summary>
     [Authorize]
     [HttpGet("/checkout")]
-    public IActionResult Checkout() => View();
+    public async Task<IActionResult> Checkout(CancellationToken cancellationToken)
+    {
+        await checkoutAttempt.KeyAsync(cancellationToken);
+        return View();
+    }
 
     [Authorize]
     [HttpGet("/orders")]

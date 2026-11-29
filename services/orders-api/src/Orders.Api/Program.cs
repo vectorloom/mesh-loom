@@ -13,9 +13,11 @@ using MassTransit;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Orders.Api.Auth;
+using Orders.Api.Idempotency;
 using Orders.Api.Orders;
 using Orders.Api.Pricing;
 using Orders.Api.Validation;
@@ -52,6 +54,12 @@ builder.Services.AddDownstreamApiClient<InventoryApiClient>(
     InventoryApiClient.BaseUrlKey,
     builder.Configuration,
     o => o.SendInternalApiKey = false);
+
+// Milestone 6b: Idempotency-Key on POST /v1/orders. Keys live Idempotency:KeyLifetime (24 h);
+// an hourly sweep deletes expired ones.
+builder.Services.Configure<IdempotencyOptions>(builder.Configuration.GetSection(IdempotencyOptions.SectionName));
+builder.Services.TryAddSingleton(TimeProvider.System);
+builder.Services.AddHostedService<IdempotencyKeyCleanupService>();
 
 builder.Services.AddIntegrationEventBus();
 builder.Services.AddScoped<IEventGridOutboxWriter, EventGridOutboxDbWriter>();
@@ -144,6 +152,8 @@ builder.Services.AddSwaggerGen(options =>
     options.SwaggerDoc("v1", new OpenApiInfo { Title = "Orders.Api", Version = "v1" });
     // X-Internal-Api-Key, advertised only on the InternalService endpoints.
     options.AddInternalApiKeySecurity();
+    // Milestone 6b: describes the Idempotency-Key header on POST /v1/orders.
+    options.OperationFilter<IdempotencyKeyOperationFilter>();
     options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Type = SecuritySchemeType.Http,
@@ -221,6 +231,13 @@ app.UseExceptionHandler(exceptionHandlerApp =>
                     title: "Prices changed.",
                     detail: "One or more lines don't have the current price. Nothing was placed: review the prices and send the order again.",
                     extensions: new Dictionary<string, object?> { [OrderProblemExtensions.PriceChanges] = changed.Changes }).ExecuteAsync(httpContext);
+                break;
+            case IdempotencyKeyReusedException:
+                await Results.Problem(
+                    statusCode: StatusCodes.Status422UnprocessableEntity,
+                    type: OrderProblemTypes.IdempotencyKeyReused,
+                    title: "Idempotency-Key reused.",
+                    detail: "This client already used this Idempotency-Key for a different request. Nothing was placed: use a new key for a new order.").ExecuteAsync(httpContext);
                 break;
             case PricingUnavailableException:
                 httpContext.Response.Headers.RetryAfter = "5";

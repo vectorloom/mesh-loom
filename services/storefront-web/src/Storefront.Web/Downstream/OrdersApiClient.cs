@@ -6,18 +6,24 @@ namespace Storefront.Web.Downstream;
 
 /// <summary>
 /// Typed client for Orders.Api's partner endpoints (OrdersApi:BaseUrl), registered with the shared
-/// AddDownstreamApiClient pipeline without the internal API key and without retrying POST: placing
-/// an order has no idempotency key, so a retried POST could place it twice (docs/architecture.md
-/// section 12). <see cref="PartnerTokenHandler"/> adds the Storefront's own client-credentials
-/// token to every call.
+/// AddDownstreamApiClient pipeline without the internal API key. Since Milestone 6b it retries POST
+/// too: every POST /v1/orders carries the checkout attempt's Idempotency-Key, so a retry of a
+/// request whose response was lost gets the first order replayed instead of placing a second.
+/// <see cref="PartnerTokenHandler"/> adds the Storefront's own client-credentials token to every call.
 /// </summary>
 public sealed class OrdersApiClient(HttpClient http)
 {
     public const string Api = "Orders.Api";
 
-    public async Task<OrderResponse> CreateOrderAsync(CreateOrderRequest request, CancellationToken cancellationToken)
+    public const string IdempotencyKeyHeader = "Idempotency-Key";
+
+    /// <param name="idempotencyKey">The checkout attempt's key (<see cref="Checkout.CheckoutAttempt"/>);
+    /// the resilience pipeline resends the same request, header included, on every retry.</param>
+    public async Task<OrderResponse> CreateOrderAsync(CreateOrderRequest request, string idempotencyKey, CancellationToken cancellationToken)
     {
-        using var response = await http.PostAsJsonAsync("v1/orders", request, cancellationToken);
+        using var message = new HttpRequestMessage(HttpMethod.Post, "v1/orders") { Content = JsonContent.Create(request) };
+        message.Headers.Add(IdempotencyKeyHeader, idempotencyKey);
+        using var response = await http.SendAsync(message, cancellationToken);
         await DownstreamApiException.ThrowIfFailedAsync(response, Api, "POST /v1/orders", cancellationToken);
         return await ReadAsync<OrderResponse>(response, cancellationToken);
     }
