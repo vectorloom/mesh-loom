@@ -10,7 +10,7 @@ namespace MeshLoom.Testing;
 internal static class TestImages
 {
     /// <summary>Also the Service Bus emulator's own backing database, in compose and in tests.</summary>
-    public const string MsSql = "mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04";
+    public const string MsSql = "mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04";
 
     public const string ServiceBusEmulator = "mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1";
 

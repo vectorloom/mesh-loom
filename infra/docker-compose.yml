@@ -3,7 +3,9 @@
 # ComposeImagesMatchTestImagesTests fails if the two drift apart. See docs/architecture.md
 # section 2a for why the Service Bus emulator's own database is mssql/server, not azure-sql-edge.
 x-images:
-  mssql: &mssql-image mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04
+  # CU28 since the 2026-11 maintenance step (digest sha256:4525e3ef...3b7f). A CU upgrade migrates
+  # an existing sqlserver-data volume in place on first start and can't be rolled back.
+  mssql: &mssql-image mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04
   servicebus-emulator: &servicebus-emulator-image mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1
   # 0.6.37 is what `latest` pointed to when pinned in Milestone 3e (digest sha256:a366e9bf...02bb).
   # Namespace-topic behavior probed on this tag: docs/architecture.md section 2b.
@@ -17,12 +19,12 @@ x-images:
   # covers the newer Durable Task Scheduler emulator as the alternative backend.
   azurite: &azurite-image mcr.microsoft.com/azure-storage/azurite:3.37.0
   # Compose-only (no Testcontainers fixture uses them), pinned in Milestone 6 part 0: both ran on
-  # :latest until then, which ComposeImagesAreAllPinnedTests now refuses. 2026.1.17182 is what
-  # datalust/seq:latest pointed to on 2026-10-05 (digest sha256:9e9cc918...d8d8), and 13.6.0 what
-  # aspire-dashboard:latest pointed to (digest sha256:064b50d5...82d7). OTLP ingestion and the
-  # query APIs were probed on these tags: docs/architecture.md section 2d.
-  seq: &seq-image datalust/seq:2026.1.17182
-  aspire-dashboard: &aspire-dashboard-image mcr.microsoft.com/dotnet/aspire-dashboard:13.6.0
+  # :latest until then, which ComposeImagesAreAllPinnedTests now refuses. OTLP ingestion and the
+  # query APIs were probed on 2026.1.17182 and 13.6.0 (docs/architecture.md section 2d); patch
+  # releases since, in the 2026-11 maintenance step: 2026.1.17526 (what datalust/seq:latest
+  # pointed to on 2026-11-29, digest sha256:76f6ecdf...100f) and 13.6.5 (sha256:e2b7cf9a...5407).
+  seq: &seq-image datalust/seq:2026.1.17526
+  aspire-dashboard: &aspire-dashboard-image mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5
   # Compose-only, added in Milestone 6: 0.162.0 is what otel/opentelemetry-collector:latest pointed
   # to on 2026-10-05 (digest sha256:310a800a...fbdb2). The core distribution: the OTLP receiver
   # and the otlp and otlphttp exporters are all this needs.
