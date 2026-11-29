@@ -41,6 +41,21 @@ One order is one trace, from the Storefront's checkout to its last status update
 
 Open http://localhost:5112, create an account, and shop. Payments use fake test tokens picked from a list (`pm_test_visa` and so on); FakePaymentGateway declines any order over 5000, and a new customer's first order over 1000 is held for review (approve it with `POST http://localhost:5106/v1/internal/orders/{id}/approve` and the internal key). The browser only ever talks to the Storefront; see [docs/architecture.md](docs/architecture.md) section 15.
 
+### Placing orders as a partner (Milestone 6b)
+
+`POST http://localhost:5106/v1/orders` with a client-credentials token (`POST /connect/token`, `grant_type=client_credentials`, client `partner-storefront` and `PARTNER_CLIENT_SECRET`). Three rules since Milestone 6b ([docs/architecture.md](docs/architecture.md) section 18):
+
+- **Prices are checked.** Each line's `unitPrice` must be the product's current price in Inventory.Api, compared exactly (`10` and `10.00` match, `9.999` doesn't). Otherwise the order is refused with `409` and a `priceChanges` list (submitted and current price per line); an unknown product is a `422`; Inventory.Api unreachable is a `503`. Nothing is placed in any of these cases. At most 50 lines per order.
+- **A client sees only its own orders.** `GET /v1/orders/{id}` and `GET /v1/orders?customerId=` return only orders the calling client placed; any other order is a `404`, as if it didn't exist.
+- **`Idempotency-Key` header (optional).** 1 to 64 characters: letters, digits, `-`, `_`, `.` and `:`; case-sensitive; per client. Send the same key and body again (after a timeout, say) and you get the first response back, the same status, body and `Location`, with `Idempotent-Replayed: true`, instead of a second order. The same key with a different body is a `422`. A refused order (`400`, `409`, `422`, `503`) isn't stored, so fix the request and retry with the same key. Keys are remembered for 24 hours (`ORDERS_IDEMPOTENCY_KEY_LIFETIME`, below). The Storefront sends one per checkout attempt.
+
+```bash
+curl -i -X POST http://localhost:5106/v1/orders \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 6f1c5a54-1f1e-4d7a-9a52-1d5a0c1e2b3f" \
+  -d '{"customerId":"c-1","items":[{"productId":"<id>","quantity":1,"unitPrice":<current price>}],"paymentMethodToken":"pm_test_visa","shipping":{"recipientName":"Ada","address":"1 Way"}}'
+```
+
 ### Enterprise Systems services (Milestone 1)
 
 Each has its own Swagger UI at `/swagger`; see [docs/architecture.md](docs/architecture.md) section 5 for the full endpoint list.
@@ -81,6 +96,8 @@ No secret values are committed. Supply these yourself:
 | `PARTNER_CLIENT_SECRET` / `PartnerAuth:Clients:partner-storefront` | Orders.Api's B2B partner client `partner-storefront` (the E2E tests and the manual checks use it) | `PARTNER_CLIENT_SECRET=` in `infra/.env` | `dotnet user-secrets set "PartnerAuth:Clients:partner-storefront" "<value>" --project services/orders-api/src/Orders.Api` |
 | `STOREFRONT_CLIENT_SECRET` / `PartnerAuth:Clients:storefront-web`, `OrdersApi:ClientSecret` | Orders.Api (validates it) and the Storefront (sends it), the Storefront's own client `storefront-web` | `STOREFRONT_CLIENT_SECRET=` in `infra/.env` | `dotnet user-secrets set "PartnerAuth:Clients:storefront-web" "<value>" --project services/orders-api/src/Orders.Api`, and the same value with `dotnet user-secrets set "OrdersApi:ClientSecret" "<value>" --project services/storefront-web/src/Storefront.Web` |
 
+Optional, with a default (Milestone 6b): `ORDERS_IDEMPOTENCY_KEY_LIFETIME` in `infra/.env` (`Idempotency:KeyLifetime` for a `dotnet run`), how long Orders.Api remembers an `Idempotency-Key`, default `1.00:00:00` (24 h). Milestone 6b adds no new secret: the second partner client its tests use is the existing `partner-storefront`.
+
 Compose refuses to start if any required value is missing (`infra/.env.example` lists them). Each API also fails fast at startup, naming the command above, if its connection string isn't configured; Orders.Api does the same without a signing key (or one shorter than 32 characters) or without a client. Generate the key and secrets with `openssl rand -hex 32`. For a local `dotnet run`, the `<value>` passwords are the ones in your `infra/.env` (the compose SQL Server listens on `localhost:1433`). Values must not contain `'` or `;`.
 
 `InternalAuth:ApiKey` is the shared key for service-to-service calls: the endpoints the Processing-layer workers and the saga call (`POST /v1/reservations`, `GET /v1/reservations?orderId=`, `POST /v1/reservations/{id}/release`, `POST /v1/shipments`, `POST /v1/charges`, `GET /v1/charges?orderId=`, `POST /v1/charges/{id}/refund`, `POST /v1/carrier/shipments`, `PUT /v1/internal/orders/{id}/status`), and the review endpoints that release a flagged order (`POST /v1/internal/orders/{id}/approve` and `/reject`), require it in an `X-Internal-Api-Key` header and return `401` without it. Read endpoints such as `GET /v1/products` stay open. In each service's Swagger UI, **Authorize → InternalApiKey** sends the header on exactly those endpoints. See [docs/architecture.md](docs/architecture.md) sections 8 and 9.
@@ -96,7 +113,7 @@ CI ([.github/workflows/build.yml](.github/workflows/build.yml)) runs `./build-al
 
 The end-to-end tests (category `E2E`) place real orders through the compose stack and check that the fulfillment saga completes a normal order and compensates a declined one. Since Milestone 4b they also prove a stale command can't act on a compensated order: those tests stop and start workers and recreate the orchestrator with short timeouts (restoring it afterwards), so run them against a stack nothing else is using. They read the internal key from `infra/.env` (or `MESHLOOM_E2E_INTERNAL_API_KEY`). See [docs/architecture.md](docs/architecture.md) section 10.
 
-Since Milestone 5 a second suite, `StorefrontEndToEndTests`, drives the Storefront (http://localhost:5112) like a browser: register, browse, buy (the order completes with a tracking number), an order over 5000 that is compensated, and a new customer's first order over 1000 held for review. It reads no secrets: it uses the stack only as a customer would.
+Since Milestone 5 a second suite, `StorefrontEndToEndTests`, drives the Storefront (http://localhost:5112) like a browser: register, browse, buy (the order completes with a tracking number), an order over 5000 that is compensated, and a new customer's first order over 1000 held for review. Since Milestone 6b it also checks the hardened partner API: the same `Idempotency-Key` twice is one order, a double-clicked checkout is one order, a tampered price is a `409`, and another client can't read the Storefront's order. It reads two values from `infra/.env`: `SEQ_ADMIN_PASSWORD` (the trace check, Milestone 6) and `PARTNER_CLIENT_SECRET` (to call Orders.Api as the partner).
 
 Only one E2E run drives the stack at a time: every E2E suite holds an exclusive lock on `tmp/e2e.lock`, and a second run waits up to `MESHLOOM_E2E_LOCK_TIMEOUT` (default 10 minutes) before failing with a message naming the file. `build-all.sh` runs each `dotnet test` with a hang timeout and a mini dump (`MESHLOOM_TEST_HANG_TIMEOUT`, default `10m`) and each solution's tests under an overall timeout (`MESHLOOM_TEST_SOLUTION_TIMEOUT`, default `20m`), writes results to `TestResults/`, and ends with a per-solution summary; its exit code is non-zero if anything failed. See [docs/architecture.md](docs/architecture.md) section 15.
 
