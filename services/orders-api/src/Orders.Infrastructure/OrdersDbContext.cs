@@ -15,6 +15,9 @@ namespace Orders.Infrastructure;
 /// </summary>
 public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbContext(options)
 {
+    /// <summary>The longest partner client id an order (or an idempotency key) can record.</summary>
+    public const int PartnerClientIdMaxLength = 200;
+
     public DbSet<Order> Orders => Set<Order>();
 
     public DbSet<EventGridOutboxMessage> EventGridOutboxMessages => Set<EventGridOutboxMessage>();
@@ -34,6 +37,8 @@ public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbCont
             // Milestone 5: nullable, set as the order ships or ends Failed/Compensated.
             order.Property(o => o.TrackingNumber).HasMaxLength(64);
             order.Property(o => o.StatusReasonCode).HasMaxLength(64);
+            // Milestone 6b: the creating partner client; null for older orders.
+            order.Property(o => o.CreatedByClientId).HasMaxLength(PartnerClientIdMaxLength);
             order.Property(o => o.RowVersion).IsRowVersion();
             // The fraud check's "first order?" lookup and GET /v1/orders?customerId= (newest first).
             order.HasIndex(o => new { o.CustomerId, o.CreatedAt });

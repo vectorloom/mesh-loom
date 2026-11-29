@@ -22,8 +22,9 @@ public sealed class OrdersApiClient(HttpClient http)
         return await ReadAsync<OrderResponse>(response, cancellationToken);
     }
 
-    /// <summary>The order, or null when Orders.Api doesn't know it. Any customer's order: the
-    /// caller checks ownership.</summary>
+    /// <summary>The order, or null when Orders.Api doesn't know it or (since Milestone 6b) another
+    /// client placed it. Any of the Storefront's customers' orders: the caller checks that it is
+    /// the signed-in customer's.</summary>
     public async Task<OrderResponse?> GetOrderAsync(Guid orderId, CancellationToken cancellationToken)
     {
         using var response = await http.GetAsync($"v1/orders/{orderId}", cancellationToken);

@@ -63,6 +63,13 @@ public class Order
     /// customer-safe text. Set with each status change (<see cref="TransitionTo"/>).</summary>
     public string? StatusReasonCode { get; private set; }
 
+    /// <summary>
+    /// Milestone 6b: the partner client (the token's client_id claim) that placed the order. The
+    /// partner endpoints return an order only to this client. Null for orders placed before
+    /// Milestone 6b, which no partner client can read any more. Never part of an OrderResponse.
+    /// </summary>
+    public string? CreatedByClientId { get; set; }
+
     public List<OrderLineItem> Lines { get; set; } = [];
 
     /// <summary>

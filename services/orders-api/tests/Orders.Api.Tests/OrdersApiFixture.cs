@@ -64,11 +64,19 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
 
     public const string StorefrontClientId = "storefront-web";
 
+    /// <summary>Milestone 6b: a second partner, for the per-client ownership tests (generated
+    /// secret, like the others).</summary>
+    public const string OtherPartnerClientId = "partner-other";
+
+    public static readonly string OtherPartnerClientSecret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+
     public static readonly string PartnerClientSecret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
 
     public static readonly string StorefrontClientSecret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
 
-    private static readonly string SigningKey = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+    /// <summary>Generated per run. Exposed so a test can mint a token PartnerTokenService never
+    /// would (for example one without a client_id).</summary>
+    public static readonly string SigningKey = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
 
     private IContainer _eventGridContainer = null!;
     private string _eventGridConfigPath = null!;
@@ -114,6 +122,7 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
                 ["PartnerAuth:SigningKey"] = SigningKey,
                 [$"PartnerAuth:Clients:{PartnerClientId}"] = PartnerClientSecret,
                 [$"PartnerAuth:Clients:{StorefrontClientId}"] = StorefrontClientSecret,
+                [$"PartnerAuth:Clients:{OtherPartnerClientId}"] = OtherPartnerClientSecret,
                 ["Serilog:MinimumLevel:Override:MassTransit"] = "Debug",
             });
         });

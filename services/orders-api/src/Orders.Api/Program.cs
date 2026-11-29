@@ -107,7 +107,11 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
     });
 
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy("PartnerApi", policy => policy.RequireClaim("scope", "partner.orders"));
+    // Milestone 6b: the partner order endpoints are scoped to the calling client, so a token must
+    // say which client it is (every token PartnerTokenService issues does).
+    .AddPolicy("PartnerApi", policy => policy
+        .RequireClaim(PartnerClaims.Scope, PartnerClaims.OrdersScope)
+        .RequireClaim(PartnerClaims.ClientId));
 
 // Worker-facing endpoints (/v1/internal/...): adds the InternalApiKey scheme and InternalService
 // policy alongside partner JwtBearer, which stays the default scheme.

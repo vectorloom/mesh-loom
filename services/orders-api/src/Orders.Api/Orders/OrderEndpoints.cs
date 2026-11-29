@@ -1,4 +1,6 @@
+using System.Security.Claims;
 using MediatR;
+using Orders.Api.Auth;
 using Orders.Contracts;
 
 namespace Orders.Api.Orders;
@@ -9,10 +11,11 @@ public static class OrderEndpoints
     {
         group.MapPost("/orders", async (
             CreateOrderRequest request,
+            ClaimsPrincipal user,
             ISender mediator,
             CancellationToken cancellationToken) =>
         {
-            var response = await mediator.Send(new CreateOrderCommand(request), cancellationToken);
+            var response = await mediator.Send(new CreateOrderCommand(request, user.PartnerClientId()), cancellationToken);
             return Results.Created($"/v1/orders/{response.OrderId}", response);
         })
         .WithName("CreateOrder")
@@ -20,31 +23,37 @@ public static class OrderEndpoints
         .Produces<OrderResponse>(StatusCodes.Status201Created)
         .ProducesValidationProblem();
 
+        // Milestone 6b: a partner client reads only the orders it created. Any other order, including
+        // one placed before 6b (no client recorded), is the same 404 as a missing one: a 403 would
+        // confirm the order exists (docs/architecture.md section 18).
         group.MapGet("/orders/{id:guid}", async (
             Guid id,
+            ClaimsPrincipal user,
             ISender mediator,
             CancellationToken cancellationToken) =>
         {
-            var response = await mediator.Send(new GetOrderQuery(id), cancellationToken);
+            var response = await mediator.Send(new GetOrderQuery(id, user.PartnerClientId()), cancellationToken);
             return response is null
                 ? Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.")
                 : Results.Ok(response);
         })
         .WithName("GetOrder")
+        .WithSummary("One order, if the calling client placed it; any other order is 404.")
         .Produces<OrderResponse>()
         .ProducesProblem(StatusCodes.Status404NotFound);
 
-        // Milestone 5, for the Storefront's "my orders" page. Like GET /v1/orders/{id}, any partner
-        // token may read any customer's orders: an open gap (docs/architecture.md section 12).
+        // Milestone 5, for the Storefront's "my orders" page. Since Milestone 6b only the calling
+        // client's orders for that customer are listed, as for GET /v1/orders/{id}.
         group.MapGet("/orders", async (
             string? customerId,
+            ClaimsPrincipal user,
             ISender mediator,
             CancellationToken cancellationToken,
             int skip = 0,
             int take = 20) =>
-            Results.Ok(await mediator.Send(new ListCustomerOrdersQuery(customerId ?? string.Empty, skip, take), cancellationToken)))
+            Results.Ok(await mediator.Send(new ListCustomerOrdersQuery(customerId ?? string.Empty, skip, take, user.PartnerClientId()), cancellationToken)))
         .WithName("ListCustomerOrders")
-        .WithSummary("One customer's orders, newest first (paged; customerId required, take 1-50).")
+        .WithSummary("One customer's orders placed by the calling client, newest first (paged; customerId required, take 1-50).")
         .Produces<OrderListResponse>()
         .ProducesValidationProblem();
 

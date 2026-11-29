@@ -32,6 +32,7 @@ public class CreateOrderCommandHandler(
         {
             Id = Guid.NewGuid(),
             CustomerId = request.CustomerId,
+            CreatedByClientId = command.CreatedByClientId,
             Status = OrderStatus.Pending,
             CreatedAt = DateTimeOffset.UtcNow,
             PaymentMethodToken = request.PaymentMethodToken,
