@@ -29,7 +29,7 @@ public sealed class NotificationWorkerEmulatorTests : IAsyncLifetime
     private string _configPath = null!;
     private WebApplicationFactory<Program> _factory = null!;
 
-    private Uri Endpoint => new($"http://localhost:{_emulator.GetMappedPublicPort(6500)}");
+    private Uri Endpoint => new($"http://{_emulator.Hostname}:{_emulator.GetMappedPublicPort(6500)}");
 
     [Fact]
     public async Task PublishedEvent_IsReceivedAndAcknowledgedByTheWorker_AndASecondReceiveIsEmpty()

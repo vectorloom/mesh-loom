@@ -10,6 +10,11 @@
 # its solution (with the dump path printed) instead of hanging the script.
 #   MESHLOOM_TEST_HANG_TIMEOUT       per-test hang timeout, default 10m (dotnet test syntax)
 #   MESHLOOM_TEST_SOLUTION_TIMEOUT   per-solution, per-pass timeout, default 20m (timeout(1) syntax)
+#
+# Results land in TestResults/<solution>/<pass>/ (the dotnet test log, .trx files, any hang dump),
+# and the summary in TestResults/summary.txt too, which CI shows and uploads
+# (.github/workflows/build.yml). Without MESHLOOM_E2E=1 each solution that has E2E tests reports
+# its e2e step as SKIP.
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,7 +51,7 @@ run_tests() {
   timeout --kill-after=60s "$solution_timeout" \
     dotnet test "$sln" --no-build --nologo --filter "$filter" \
       --blame-hang-timeout "$hang_timeout" --blame-hang-dump-type mini \
-      --results-directory "$results" 2>&1 | tee "$log"
+      --logger trx --results-directory "$results" 2>&1 | tee "$log"
   local status=${PIPESTATUS[0]}
 
   # One "Passed!/Failed!  - Failed: n, Passed: n, Skipped: n, Total: n" line per test assembly.
@@ -98,22 +103,28 @@ done
 # Opt-in (Milestone 4): with MESHLOOM_E2E=1 and the compose stack up, run the end-to-end tests too,
 # against it (docs/architecture.md section 10). Every E2E suite takes the cross-process lock
 # tmp/e2e.lock, so two runs never overlap (EndToEndSupport.cs).
-if [[ "${MESHLOOM_E2E:-}" == "1" ]]; then
-  for sln in "${built[@]}"; do
-    name="$(basename "${sln%.*}")"
-    if grep -rlq --include='*.cs' 'Trait("Category", "E2E")' "$(dirname "$sln")"; then
-      run_tests "$sln" "$name" "e2e" "Category=E2E"
-    else
-      record "$name" "e2e" "SKIP" "-" "-" "-" "no E2E tests"
-    fi
-  done
-fi
+# Without it (CI, and the default local run) the E2E suites are reported as skipped, never failed.
+for sln in "${built[@]}"; do
+  name="$(basename "${sln%.*}")"
+  if ! grep -rlq --include='*.cs' 'Trait("Category", "E2E")' "$(dirname "$sln")"; then
+    [[ "${MESHLOOM_E2E:-}" == "1" ]] && record "$name" "e2e" "SKIP" "-" "-" "-" "no E2E tests"
+  elif [[ "${MESHLOOM_E2E:-}" == "1" ]]; then
+    run_tests "$sln" "$name" "e2e" "Category=E2E"
+  else
+    record "$name" "e2e" "SKIP" "-" "-" "-" "MESHLOOM_E2E not set (needs the compose stack)"
+  fi
+done
+
+print_summary() {
+  printf '%-24s %-6s %-5s %7s %7s %7s  %s\n' "SOLUTION" "STEP" "RESULT" "PASSED" "FAILED" "SKIPPED" "NOTE"
+  printf '%s\n' "${summary[@]}"
+  printf '%-24s %-6s %-5s %7s %7s %7s\n' "TOTAL" "" "" "$total_passed" "$total_failed" "$total_skipped"
+  echo "Failed steps: $steps_failed"
+}
 
 echo
 echo "==> Summary"
-printf '%-24s %-6s %-5s %7s %7s %7s  %s\n' "SOLUTION" "STEP" "RESULT" "PASSED" "FAILED" "SKIPPED" "NOTE"
-printf '%s\n' "${summary[@]}"
-printf '%-24s %-6s %-5s %7s %7s %7s\n' "TOTAL" "" "" "$total_passed" "$total_failed" "$total_skipped"
-echo "Failed steps: $steps_failed"
+mkdir -p "$results_root"
+print_summary | tee "$results_root/summary.txt"
 
 [[ $steps_failed -eq 0 ]]

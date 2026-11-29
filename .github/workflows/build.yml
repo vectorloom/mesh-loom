@@ -1,0 +1,76 @@
+# Builds and tests every solution with ./build-all.sh: unit tests and the Testcontainers
+# integration tests (SQL Server, the Service Bus and Event Grid emulators), on the runner's Docker.
+# The E2E suites need the full compose stack and its secrets (infra/.env), so they run locally
+# only (MESHLOOM_E2E=1 ./build-all.sh); here build-all.sh reports them as skipped. No secrets are
+# used: every test outside E2E generates its own values.
+#
+# Pin rule, applied to CI: the runner image is named (not -latest) and every action is pinned to
+# a full commit SHA, with its version in a comment. Renovate (renovate.json) keeps both current.
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test (unit + Testcontainers)
+    runs-on: ubuntu-24.04
+    # A cold run pulls ~3 GB of images and runs 13 solutions; build-all.sh's own per-solution
+    # timeouts (20m) and hang dumps (10m) fire well before this.
+    timeout-minutes: 90
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET (global.json)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # setup-dotnet's own cache needs packages.lock.json files, which this repo doesn't use.
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', 'Directory.Build.props', '**/*.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Build and test (without E2E)
+        run: ./build-all.sh
+
+      - name: Per-solution summary
+        if: always()
+        run: |
+          if [[ -f TestResults/summary.txt ]]; then
+            { echo '```'; cat TestResults/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build-all.sh wrote no summary" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # TestResults/ holds each solution's dotnet-test.log, .trx files, hang dumps (*.dmp) and
+      # summary.txt.
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: TestResults/
+          if-no-files-found: warn
+          retention-days: 14
