@@ -30,9 +30,9 @@ public class OrdersPlacedMetricTests(OrdersApiFixture fixture)
         Assert.Equal(2, placed.Count);
     }
 
-    private static CreateOrderRequest Order(decimal unitPrice) => new(
+    private CreateOrderRequest Order(decimal unitPrice) => new(
         $"customer-{Guid.NewGuid():N}",
-        [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, unitPrice)],
+        [fixture.Inventory.Line(unitPrice, 1)],
         TestOrderData.PaymentMethodToken,
         TestOrderData.Shipping);
 }

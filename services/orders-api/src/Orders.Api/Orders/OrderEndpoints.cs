@@ -19,9 +19,12 @@ public static class OrderEndpoints
             return Results.Created($"/v1/orders/{response.OrderId}", response);
         })
         .WithName("CreateOrder")
-        .WithSummary("Places an order. Persists it as Pending and enqueues both integration-event outboxes in the same transaction.")
+        .WithSummary("Places an order, priced from Inventory.Api (a price that isn't the current one is a 409, an unknown product a 422). Persists it as Pending and enqueues both integration-event outboxes in the same transaction.")
         .Produces<OrderResponse>(StatusCodes.Status201Created)
-        .ProducesValidationProblem();
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status409Conflict)
+        .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // Milestone 6b: a partner client reads only the orders it created. Any other order, including
         // one placed before 6b (no client recorded), is the same 404 as a missing one: a 403 would

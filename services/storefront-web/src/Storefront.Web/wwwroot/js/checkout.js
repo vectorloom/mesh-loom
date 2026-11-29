@@ -1,6 +1,8 @@
 // Checkout: the shipping form and a test payment method, POST /api/checkout. The server builds
 // the order from its own prices and the signed-in customer; the browser sends only the form.
-// Field errors from the BFF's ProblemDetails show under their fields.
+// Field errors from the BFF's ProblemDetails show under their fields. If a price changed while
+// the customer was checking out, Orders.Api refuses the order and the page lists the new prices
+// and sends them back to the cart (Milestone 6b).
 (function () {
   'use strict';
   const api = window.storeApi;
@@ -14,6 +16,7 @@
         shipping: { recipientName: '', address: '' },
         fieldErrors: {},
         error: '',
+        priceChanges: [],
         loading: true,
         placing: false,
       };
@@ -41,6 +44,7 @@
       async placeOrder() {
         this.placing = true;
         this.error = '';
+        this.priceChanges = [];
         this.fieldErrors = {};
         try {
           const result = await api.post('/api/checkout', {
@@ -49,6 +53,12 @@
           });
           window.location.href = '/orders/' + result.orderId;
         } catch (e) {
+          if (e.problem && e.problem.type === '/problems/price-changed') {
+            this.priceChanges = e.problem.priceChanges || [];
+            this.error = e.title;
+            this.placing = false;
+            return;
+          }
           this.fieldErrors = e.fieldErrors || {};
           // Field-level problems show under their fields; anything else in the banner.
           const unplaced = Object.keys(this.fieldErrors).filter(

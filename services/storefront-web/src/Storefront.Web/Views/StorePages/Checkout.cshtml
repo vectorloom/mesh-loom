@@ -5,7 +5,16 @@
 <div id="checkout" v-cloak>
     <h1 class="h3 mb-3">Checkout</h1>
 
-    <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
+    <div v-if="error && priceChanges.length" class="alert alert-warning" role="alert" id="price-changes">
+        <p class="mb-2">{{ error }}</p>
+        <ul class="mb-2">
+            <li v-for="change in priceChanges" v-bind:key="change.productId">
+                {{ change.name }}: was {{ money(change.oldPrice) }}, now {{ money(change.newPrice) }}
+            </li>
+        </ul>
+        <a class="btn btn-sm btn-outline-dark" href="/cart">Review your cart</a>
+    </div>
+    <div v-else-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
     <div v-if="loading" class="text-muted">Loading...</div>
 
     <div v-else-if="cart && cart.lines.length === 0" class="text-muted">

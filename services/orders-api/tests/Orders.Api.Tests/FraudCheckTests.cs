@@ -105,9 +105,9 @@ public class FraudCheckTests(OrdersApiFixture fixture)
 
     private static string NewCustomer() => $"fraud-check-{Guid.NewGuid():N}";
 
-    private static CreateOrderRequest Request(string customerId, decimal total) => new(
+    private CreateOrderRequest Request(string customerId, decimal total) => new(
         customerId,
-        [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, total)],
+        [fixture.Inventory.Line(total, 1)],
         TestOrderData.PaymentMethodToken,
         TestOrderData.Shipping);
 }

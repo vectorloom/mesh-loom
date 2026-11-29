@@ -15,13 +15,19 @@ public class CreateOrderCommandValidator : AbstractValidator<CreateOrderCommand>
     public const int RecipientNameMaxLength = 200;
     public const int ShippingAddressMaxLength = 500;
 
+    /// <summary>Milestone 6b: the most lines one order may have (a payload cap, and what one
+    /// Inventory.Api batch read can price: at most ProductBatch.MaxIds products).</summary>
+    public const int MaxLineItems = 50;
+
     public CreateOrderCommandValidator()
     {
         RuleFor(c => c.Request.CustomerId).NotEmpty();
 
         RuleFor(c => c.Request.Items)
             .NotEmpty()
-            .WithMessage("An order must contain at least one line item.");
+            .WithMessage("An order must contain at least one line item.")
+            .Must(items => items is null || items.Count <= MaxLineItems)
+            .WithMessage($"An order can have at most {MaxLineItems} line items.");
 
         RuleForEach(c => c.Request.Items).ChildRules(item =>
         {

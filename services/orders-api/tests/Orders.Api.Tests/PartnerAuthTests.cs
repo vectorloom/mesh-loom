@@ -16,7 +16,7 @@ public class PartnerAuthTests(OrdersApiFixture fixture)
     public async Task PostOrder_WithoutBearerToken_Returns401()
     {
         var client = fixture.CreateClient();
-        var request = new CreateOrderRequest("customer-1", [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 10m)], TestOrderData.PaymentMethodToken, TestOrderData.Shipping);
+        var request = new CreateOrderRequest("customer-1", [fixture.Inventory.Line(10m, 1)], TestOrderData.PaymentMethodToken, TestOrderData.Shipping);
 
         var response = await client.PostAsJsonAsync("/v1/orders", request);
 
@@ -43,7 +43,7 @@ public class PartnerAuthTests(OrdersApiFixture fixture)
     public async Task TokenEndpoint_WithValidCredentials_IssuesTokenThatAuthorizes()
     {
         var client = await fixture.CreateAuthorizedClientAsync();
-        var request = new CreateOrderRequest("customer-1", [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 10m)], TestOrderData.PaymentMethodToken, TestOrderData.Shipping);
+        var request = new CreateOrderRequest("customer-1", [fixture.Inventory.Line(10m, 1)], TestOrderData.PaymentMethodToken, TestOrderData.Shipping);
 
         var response = await client.PostAsJsonAsync("/v1/orders", request);
 

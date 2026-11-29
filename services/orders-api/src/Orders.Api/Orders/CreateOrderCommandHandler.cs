@@ -2,6 +2,7 @@ using BuildingBlocks.Observability;
 using Integration.EventBus.Events;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Orders.Api.Pricing;
 using Orders.Contracts;
 using Orders.Domain;
 using Orders.Infrastructure;
@@ -13,6 +14,7 @@ public class CreateOrderCommandHandler(
     OrdersDbContext db,
     Integration.EventBus.IIntegrationEventBus eventBus,
     IFraudCheck fraudCheck,
+    InventoryApiClient inventory,
     ILogger<CreateOrderCommandHandler> logger)
     : IRequestHandler<CreateOrderCommand, OrderResponse>
 {
@@ -21,6 +23,14 @@ public class CreateOrderCommandHandler(
     public async Task<OrderResponse> Handle(CreateOrderCommand command, CancellationToken cancellationToken)
     {
         var request = command.Request;
+
+        // Milestone 6b: priced from Inventory.Api before anything else, so nothing is written and
+        // no outbox row is created for an order that is refused: an unknown product is a 422, a
+        // price that isn't the current one a 409 (OrderPricing has the comparison rule), and an
+        // unreachable Inventory.Api a 503, after the client's retries. Never priced from the
+        // caller's numbers. The fraud rule and the saga see Inventory.Api's prices and total.
+        var products = await inventory.GetProductsAsync(request.Items.Select(i => i.ProductId).Distinct().ToList(), cancellationToken);
+        var currentPrices = OrderPricing.CurrentPrices(request.Items, products);
 
         // Checked before this order is added, so it can't count itself. Not serialized: two
         // concurrent first orders from the same customer can both see "no previous order" and
@@ -38,12 +48,12 @@ public class CreateOrderCommandHandler(
             PaymentMethodToken = request.PaymentMethodToken,
             RecipientName = request.Shipping.RecipientName,
             ShippingAddress = request.Shipping.Address,
-            Lines = request.Items.Select(item => new OrderLineItem
+            Lines = request.Items.Select((item, index) => new OrderLineItem
             {
                 Id = Guid.NewGuid(),
                 ProductId = item.ProductId,
                 Quantity = item.Quantity,
-                UnitPrice = item.UnitPrice,
+                UnitPrice = currentPrices[index],
             }).ToList(),
         };
         order.TotalAmount = order.Lines.Sum(line => line.Quantity * line.UnitPrice);

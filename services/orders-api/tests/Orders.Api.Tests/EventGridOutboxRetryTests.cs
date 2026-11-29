@@ -25,7 +25,7 @@ public class EventGridOutboxRetryTests(OrdersApiFixture fixture)
             var client = await fixture.CreateAuthorizedClientAsync();
             var request = new CreateOrderRequest(
                 $"customer-{Guid.NewGuid():N}",
-                [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 42.00m)],
+                [fixture.Inventory.Line(42.00m, 1)],
                 TestOrderData.PaymentMethodToken,
                 TestOrderData.Shipping);
 

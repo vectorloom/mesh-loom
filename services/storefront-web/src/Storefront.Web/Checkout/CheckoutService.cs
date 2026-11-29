@@ -35,10 +35,15 @@ public sealed class CheckoutRequestValidator : AbstractValidator<CheckoutRequest
 /// <summary>
 /// Places the signed-in customer's order from their session cart. The order is built only from
 /// server-side facts: every price is re-read from Inventory.Api now (never taken from the browser
-/// or the cart, because Orders.Api trusts the price it is sent: docs/architecture.md section 12),
+/// or the cart; since Milestone 6b Orders.Api checks it too, and refuses a stale one),
 /// the CustomerId is the Identity user id, and the payment method is one of the allow-listed test
 /// tokens. The token appears masked in every log line. The cart is cleared once Orders.Api has
 /// accepted the order.
+/// <para>
+/// Since Milestone 6b Orders.Api checks every price against Inventory.Api itself and refuses the
+/// order (409) if one changed between the Storefront's read and its own. The customer then gets a
+/// "prices changed" banner with the new prices and is asked to review the cart; the cart is kept.
+/// </para>
 /// </summary>
 public sealed class CheckoutService(
     SessionCart cart,
@@ -75,7 +80,23 @@ public sealed class CheckoutService(
             request.PaymentMethodToken!,
             new ShippingDetails(request.Shipping!.RecipientName!.Trim(), request.Shipping.Address!.Trim()));
 
-        var order = await orders.CreateOrderAsync(orderRequest, cancellationToken);
+        OrderResponse order;
+        try
+        {
+            order = await orders.CreateOrderAsync(orderRequest, cancellationToken);
+        }
+        catch (DownstreamApiException refused) when (refused.PriceChanges.Count > 0)
+        {
+            logger.LogInformation("Orders.Api refused customer {CustomerId}'s order: {Count} price(s) changed.", customerId, refused.PriceChanges.Count);
+            throw BffProblemException.PriceChanged(refused.PriceChanges
+                .Select(change => new PriceChangeView(
+                    change.ProductId,
+                    products.TryGetValue(change.ProductId, out var product) && product is not null ? product.Name : "An item in your cart",
+                    change.SubmittedPrice,
+                    change.CurrentPrice))
+                .ToList());
+        }
+
         MeshLoomTelemetry.TagOrder(order.OrderId);
         await cart.ClearAsync(cancellationToken);
 

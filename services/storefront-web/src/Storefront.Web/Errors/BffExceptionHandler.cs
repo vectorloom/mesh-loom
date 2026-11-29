@@ -61,7 +61,14 @@ public sealed class BffExceptionHandler(ILogger<BffExceptionHandler> logger) : I
                 return new ValidationProblemDetails(bff.Errors) { Status = bff.StatusCode, Title = bff.Title };
 
             case BffProblemException bff:
-                return Problem(bff.StatusCode, bff.Title);
+                var problem = Problem(bff.StatusCode, bff.Title);
+                problem.Type = bff.Type;
+                foreach (var (key, value) in bff.Extensions)
+                {
+                    problem.Extensions[key] = value;
+                }
+
+                return problem;
 
             case DownstreamApiException downstream:
                 return FromDownstream(downstream);

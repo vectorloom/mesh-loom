@@ -130,16 +130,16 @@ public class OrderOwnershipTests(OrdersApiFixture fixture)
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
-    private static async Task<OrderResponse> CreateAsync(HttpClient client, string customer)
+    private async Task<OrderResponse> CreateAsync(HttpClient client, string customer)
     {
         var response = await client.PostAsJsonAsync("/v1/orders", Request(customer));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<OrderResponse>())!;
     }
 
-    private static CreateOrderRequest Request(string customer) => new(
+    private CreateOrderRequest Request(string customer) => new(
         customer,
-        [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 12m)],
+        [fixture.Inventory.Line(12m, 1)],
         TestOrderData.PaymentMethodToken,
         TestOrderData.Shipping);
 }
