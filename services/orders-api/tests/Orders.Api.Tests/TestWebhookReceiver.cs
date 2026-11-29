@@ -11,11 +11,14 @@ namespace Orders.Api.Tests;
 /// A tiny in-process Kestrel listener standing in for the analytics-sink container in
 /// docker-compose, so tests can assert exactly what the Event Grid emulator pushed instead of
 /// grepping a container's log output. Reached from the emulator container via
-/// host.docker.internal, the same Docker Desktop host-bridge hostname
-/// infra/eventgrid-config/appsettings.json's push subscriptions already rely on.
+/// <see cref="HostAlias"/>, which the fixture maps to the daemon's <c>host-gateway</c>: Docker
+/// Desktop defines host.docker.internal by itself, Docker Engine on Linux (CI) doesn't.
 /// </summary>
 public sealed class TestWebhookReceiver : IAsyncDisposable
 {
+    /// <summary>The hostname the emulator container pushes to; the receiver listens on 0.0.0.0.</summary>
+    public const string HostAlias = "host.docker.internal";
+
     private readonly WebApplication _app;
     private readonly ConcurrentBag<CloudEvent> _received = [];
     private readonly ConcurrentQueue<ReceivedPush> _pushes = new();

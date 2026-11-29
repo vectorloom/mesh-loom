@@ -1,5 +1,7 @@
 # mesh-loom
 
+[![build](https://github.com/vectorloom/mesh-loom/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/vectorloom/mesh-loom/actions/workflows/build.yml)
+
 This repository demonstrates a layered, event-driven order-processing sample built around a single solution per independently deployable service. The project deliberately separates domain entities from wire-format contracts, keeps each data-owning service isolated in its own database and solution, and uses local Docker infrastructure to model the production interactions without coupling all services into a single monolith.
 
 ## Run the local infrastructure
@@ -89,6 +91,8 @@ Compose refuses to start if any required value is missing (`infra/.env.example` 
 ./build-all.sh                      # builds and tests every services/*/*.slnx (Docker needed for the Testcontainers tests)
 MESHLOOM_E2E=1 ./build-all.sh       # also runs the end-to-end tests against the running compose stack
 ```
+
+CI ([.github/workflows/build.yml](.github/workflows/build.yml)) runs `./build-all.sh` on Linux for every push to `main` and every pull request: the unit and Testcontainers tests, with no secrets. The E2E suites run locally only (`MESHLOOM_E2E=1`), because they need the whole compose stack running, with the secrets in `infra/.env`, and they stop and recreate its containers; in CI they report as skipped.
 
 The end-to-end tests (category `E2E`) place real orders through the compose stack and check that the fulfillment saga completes a normal order and compensates a declined one. Since Milestone 4b they also prove a stale command can't act on a compensated order: those tests stop and start workers and recreate the orchestrator with short timeouts (restoring it afterwards), so run them against a stack nothing else is using. They read the internal key from `infra/.env` (or `MESHLOOM_E2E_INTERNAL_API_KEY`). See [docs/architecture.md](docs/architecture.md) section 10.
 

@@ -9,8 +9,10 @@ namespace Orders.Api.Tests;
 /// Eleven of the twelve Dockerfiles ran on the floating <c>dotnet/sdk:10.0</c> and
 /// <c>dotnet/aspnet:10.0</c> until then, so a rebuild silently picked up whatever runtime the tag
 /// pointed to (10.0.12 at the time, with a vulnerable shared-framework Pkcs). Each FROM names an
-/// exact version; the versions are kept in one place by agreement: every SDK tag is global.json's
-/// version, and every ASP.NET Core runtime tag is the same.
+/// exact version and, since the 2026-11 maintenance step, its digest (tag@sha256:..., kept
+/// current by Renovate; docs/architecture.md section 17). The versions are kept in one place by
+/// agreement: every SDK tag is global.json's version, and every ASP.NET Core runtime reference is
+/// the same.
 /// </summary>
 public partial class DockerfileImagesArePinnedTests
 {
@@ -20,7 +22,7 @@ public partial class DockerfileImagesArePinnedTests
         var froms = DockerfileFroms();
 
         Assert.Equal(12, froms.Select(f => f.Dockerfile).Distinct().Count());
-        Assert.All(froms, from => Assert.True(IsExactVersion(from.Image), $"{from.Dockerfile}: FROM {from.Image} isn't pinned to an exact version."));
+        Assert.All(froms, from => Assert.True(IsExactVersion(from.Image), $"{from.Dockerfile}: FROM {from.Image} isn't pinned as <image>:<exact version>@sha256:<digest>."));
     }
 
     [Fact]
@@ -32,40 +34,49 @@ public partial class DockerfileImagesArePinnedTests
 
         var sdkTags = froms.Where(f => f.Image.StartsWith("mcr.microsoft.com/dotnet/sdk:", StringComparison.Ordinal)).ToList();
         Assert.Equal(12, sdkTags.Count);
-        Assert.All(sdkTags, from => Assert.Equal($"mcr.microsoft.com/dotnet/sdk:{sdk}", from.Image));
+        Assert.All(sdkTags, from => Assert.Equal($"mcr.microsoft.com/dotnet/sdk:{sdk}", WithoutDigest(from.Image)));
 
         var runtimeTags = froms.Where(f => f.Image.StartsWith("mcr.microsoft.com/dotnet/aspnet:", StringComparison.Ordinal)).Select(f => f.Image).Distinct().ToList();
         Assert.Single(runtimeTags);
     }
 
+    private const string Digest = "@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21";
+
     [Theory]
-    [InlineData("mcr.microsoft.com/dotnet/aspnet:10.0.15", true)]
-    [InlineData("mcr.microsoft.com/dotnet/sdk:10.0.404", true)]
-    [InlineData("mcr.microsoft.com/azure-functions/dotnet-isolated:4.1055.300-12-dotnet-isolated10.0", true)]
-    [InlineData("mcr.microsoft.com/dotnet/aspnet@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21", true)]
-    [InlineData("mcr.microsoft.com/dotnet/aspnet:10.0", false)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:10.0.15" + Digest, true)]
+    [InlineData("mcr.microsoft.com/dotnet/sdk:10.0.404" + Digest, true)]
+    [InlineData("mcr.microsoft.com/azure-functions/dotnet-isolated:4.1055.300-12-dotnet-isolated10.0" + Digest, true)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:10.0.15", false)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet" + Digest, false)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:10.0.15@sha256:aac50cee", false)]
+    [InlineData("mcr.microsoft.com/dotnet/aspnet:10.0" + Digest, false)]
     [InlineData("mcr.microsoft.com/dotnet/aspnet:10", false)]
     [InlineData("mcr.microsoft.com/dotnet/aspnet:latest", false)]
     [InlineData("mcr.microsoft.com/dotnet/aspnet", false)]
-    [InlineData("mcr.microsoft.com/azure-functions/dotnet-isolated:4-dotnet-isolated10.0", false)]
+    [InlineData("mcr.microsoft.com/azure-functions/dotnet-isolated:4-dotnet-isolated10.0" + Digest, false)]
     [InlineData("localhost:5000/team/image", false)]
-    public void IsExactVersion_RejectsMissingLatestAndMajorMinorTags(string image, bool expected) =>
+    public void IsExactVersion_RequiresAMajorMinorPatchTag_AndAFullDigest(string image, bool expected) =>
         Assert.Equal(expected, IsExactVersion(image));
 
-    /// <summary>A digest, or a tag that starts with at least major.minor.patch (so
-    /// <c>10.0.15</c> and <c>4.1055.300-12-dotnet-isolated10.0</c>, not <c>10.0</c>,
-    /// <c>4-dotnet-isolated10.0</c> or <c>latest</c>). A registry port isn't a tag.</summary>
+    /// <summary>A tag that starts with at least major.minor.patch (so <c>10.0.15</c> and
+    /// <c>4.1055.300-12-dotnet-isolated10.0</c>, not <c>10.0</c>, <c>4-dotnet-isolated10.0</c> or
+    /// <c>latest</c>), followed by a full sha256 digest. A registry port isn't a tag.</summary>
     private static bool IsExactVersion(string image)
     {
-        if (image.Contains("@sha256:", StringComparison.Ordinal))
+        var at = image.IndexOf('@');
+        if (at < 0 || !DigestPattern().IsMatch(image[(at + 1)..]))
         {
-            return true;
+            return false;
         }
 
-        var lastSegment = image[(image.LastIndexOf('/') + 1)..];
+        var reference = image[..at];
+        var lastSegment = reference[(reference.LastIndexOf('/') + 1)..];
         var colon = lastSegment.IndexOf(':');
         return colon > 0 && ExactVersionTag().IsMatch(lastSegment[(colon + 1)..]);
     }
+
+    private static string WithoutDigest(string image) =>
+        image.IndexOf('@') is var at and >= 0 ? image[..at] : image;
 
     /// <summary>Every FROM image in services/*/Dockerfile, skipping references to an earlier stage.</summary>
     private static List<(string Dockerfile, string Image)> DockerfileFroms()
@@ -109,4 +120,7 @@ public partial class DockerfileImagesArePinnedTests
 
     [GeneratedRegex(@"^\d+\.\d+\.\d+([.-].*)?$")]
     private static partial Regex ExactVersionTag();
+
+    [GeneratedRegex(@"^sha256:[0-9a-f]{64}$")]
+    private static partial Regex DigestPattern();
 }

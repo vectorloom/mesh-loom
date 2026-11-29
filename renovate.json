@@ -1,0 +1,84 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Monthly dependency updates. All patch (and digest) updates in one PR, minors one PR per package, majors only after approval on the dependency dashboard. Images are pinned as tag@digest everywhere; see docs/architecture.md section 17.",
+  "extends": ["config:recommended", "schedule:monthly", "helpers:pinGitHubActionDigests", "docker:pinDigests"],
+  "timezone": "Etc/UTC",
+  "dependencyDashboard": { "enabled": true },
+  "labels": ["dependencies"],
+  "enabledManagers": ["nuget", "docker-compose", "dockerfile", "github-actions", "custom.regex"],
+  "ignorePaths": ["**/node_modules/**", "**/bin/**", "**/obj/**"],
+  "separateMinorPatch": true,
+  "major": { "dependencyDashboardApproval": true },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "docker-compose.yml's x-images anchors. Every service uses image: *anchor, which the docker-compose manager doesn't resolve, so it finds nothing there.",
+      "managerFilePatterns": ["/(^|/)infra/docker-compose\\.yml$/"],
+      "matchStrings": ["\\n  [\\w-]+: &[\\w-]+-image (?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})\\n"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "TestImages.cs: the Testcontainers images, which must equal the x-images anchors (ComposeImagesMatchTestImagesTests).",
+      "managerFilePatterns": ["/(^|/)services/shared-building-blocks/tests/TestImages\\.cs$/"],
+      "matchStrings": ["const string \\w+ = \"(?<depName>[^\\s:@\"]+):(?<currentValue>[^\\s@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\";"],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "SQL Server tags are 2022-CU<n>-ubuntu-22.04: a CU is a patch. A CU upgrade migrates the local volume irreversibly.",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["mcr.microsoft.com/mssql/server"],
+      "versioning": "regex:^(?<major>\\d{4})-CU(?<patch>\\d+)-(?<compatibility>ubuntu-\\d+\\.\\d+)$",
+      "prBodyNotes": ["**SQL Server CU upgrade:** the first start on the new image migrates the existing `sqlserver-data` volume in place, and that can't be rolled back (only `docker compose down -v`, which deletes all local data). Say so in the PR before merging."]
+    },
+    {
+      "description": "Functions host tags are <host version>-<build>-dotnet-isolated<.NET>: a new build is a patch, a new host minor a minor.",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["mcr.microsoft.com/azure-functions/dotnet-isolated"],
+      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)-(?<compatibility>dotnet-isolated\\d+\\.\\d+)$"
+    },
+    {
+      "description": "Images in both docker-compose.yml and TestImages.cs: one PR updates both, or the drift guard fails.",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["mcr.microsoft.com/mssql/server"],
+      "groupName": "mssql/server image"
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["mcr.microsoft.com/azure-messaging/servicebus-emulator"],
+      "groupName": "servicebus-emulator image"
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["workleap/eventgridemulator"],
+      "groupName": "eventgridemulator image"
+    },
+    {
+      "description": "DockerfileImagesArePinnedTests: every Dockerfile's SDK stage is global.json's SDK, and every runtime stage the same tag.",
+      "matchDepNames": ["dotnet-sdk", "mcr.microsoft.com/dotnet/sdk", "mcr.microsoft.com/dotnet/aspnet"],
+      "groupName": ".NET SDK and runtime"
+    },
+    {
+      "description": "Every patch and digest update, of every manager, in one PR. After the groups above, so their patches land here too (an image's compose and TestImages.cs updates still travel together).",
+      "matchUpdateTypes": ["patch", "digest", "pinDigest"],
+      "groupName": "all patch updates",
+      "groupSlug": "all-patch"
+    },
+    {
+      "description": "MassTransit 8.5.11+ needs Azure.Messaging.ServiceBus >= 7.21.0 (NU1605 otherwise), so a MassTransit patch can't merge without that minor, and the three MassTransit packages must match exactly: one PR for the set, whatever the update type (majors still wait for approval). After the patch group, so it wins for these.",
+      "matchDatasources": ["nuget"],
+      "matchPackageNames": ["MassTransit", "MassTransit.*", "Azure.Messaging.ServiceBus"],
+      "separateMinorPatch": false,
+      "groupName": "MassTransit and Azure.Messaging.ServiceBus"
+    },
+    {
+      "description": "The three Testcontainers packages are released together and kept on one version.",
+      "matchDatasources": ["nuget"],
+      "matchPackageNames": ["Testcontainers", "Testcontainers.*"],
+      "matchUpdateTypes": ["minor"],
+      "groupName": "Testcontainers"
+    }
+  ]
+}

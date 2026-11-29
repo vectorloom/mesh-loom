@@ -18,8 +18,8 @@ public sealed class StorefrontHostingTests
         var froms = Regex.Matches(dockerfile, @"^FROM\s+(\S+)", RegexOptions.Multiline).Select(m => m.Groups[1].Value).ToList();
 
         Assert.Equal(2, froms.Count);
-        Assert.Matches(@"^mcr\.microsoft\.com/dotnet/sdk:\d+\.\d+\.\d+$", froms[0]);
-        Assert.Matches(@"^mcr\.microsoft\.com/dotnet/aspnet:\d+\.\d+\.\d+$", froms[1]);
+        Assert.Matches(@"^mcr\.microsoft\.com/dotnet/sdk:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$", froms[0]);
+        Assert.Matches(@"^mcr\.microsoft\.com/dotnet/aspnet:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$", froms[1]);
     }
 
     [Fact]

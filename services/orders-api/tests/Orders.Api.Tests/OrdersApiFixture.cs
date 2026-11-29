@@ -91,7 +91,7 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
 
     /// <summary>The emulator's root, the namespace endpoint EventGridSenderClient and
     /// EventGridReceiverClient take.</summary>
-    public Uri EventGridNamespaceEndpoint => new($"http://localhost:{_eventGridContainer.GetMappedPublicPort(6500)}");
+    public Uri EventGridNamespaceEndpoint => new($"http://{_eventGridContainer.Hostname}:{_eventGridContainer.GetMappedPublicPort(6500)}");
 
     public string ServiceBusConnectionString => _serviceBusContainer.GetConnectionString();
 
@@ -243,11 +243,11 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
               "Topics": {
                 "order-events": [
                   "pull://{{NotificationsSubscription}}",
-                  "http://host.docker.internal:{{WebhookReceiver.Port}}/eventgrid-webhook"
+                  "http://{{TestWebhookReceiver.HostAlias}}:{{WebhookReceiver.Port}}/eventgrid-webhook"
                 ],
                 "{{EmulatorProbeTopic}}": [
                   "pull://{{EmulatorProbeSubscription}}",
-                  "http://host.docker.internal:{{WebhookReceiver.Port}}/eventgrid-webhook"
+                  "http://{{TestWebhookReceiver.HostAlias}}:{{WebhookReceiver.Port}}/eventgrid-webhook"
                 ]
               }
             }
@@ -257,8 +257,11 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         // stops and restarts this container, and Docker would otherwise hand the restarted
         // container a new random port that the app's already-built EventGridSenderClient
         // doesn't know about.
+        // host.docker.internal is a Docker Desktop name; Docker Engine on Linux (CI) has no such
+        // host unless it's mapped. host-gateway is the daemon's own alias for the host, on both.
         _eventGridContainer = new ContainerBuilder(TestImages.EventGridEmulator)
             .WithPortBinding(GetFreeTcpPort(), 6500)
+            .WithExtraHost(TestWebhookReceiver.HostAlias, "host-gateway")
             .WithBindMount(_eventGridConfigPath, "/app/appsettings.json")
             .WithWaitStrategy(Wait.ForUnixContainer().UntilExternalTcpPortIsAvailable(6500))
             .Build();
