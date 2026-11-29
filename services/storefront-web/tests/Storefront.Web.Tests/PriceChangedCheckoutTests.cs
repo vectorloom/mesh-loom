@@ -26,7 +26,9 @@ public sealed class PriceChangedCheckoutTests(StorefrontFactory factory) : IClas
         using var browser = factory.Browser();
         await browser.RegisterAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(router.Id, 1));
+        await browser.OpenCheckoutAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(clamp.Id, 2));
+        await browser.OpenCheckoutAsync();
         factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders"
             ? PriceChangedProblem(new PriceChange(0, router.Id, 50m, 55m))
             : null;
@@ -63,6 +65,7 @@ public sealed class PriceChangedCheckoutTests(StorefrontFactory factory) : IClas
         using var browser = factory.Browser();
         await browser.RegisterAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        await browser.OpenCheckoutAsync();
         factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders"
             ? FakeApi.Problem(HttpStatusCode.Conflict, "Order conflict.", "internal-detail")
             : null;

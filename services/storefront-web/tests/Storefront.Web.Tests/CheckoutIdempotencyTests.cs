@@ -119,7 +119,7 @@ public sealed class CheckoutIdempotencyTests(StorefrontFactory factory) : IClass
         Assert.Equal(HttpStatusCode.Created, (await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping))).StatusCode);
 
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(second.Id, 1));
-        await browser.Http.GetStringAsync("/checkout");
+        await browser.OpenCheckoutAsync();
         Assert.Equal(HttpStatusCode.Created, (await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping))).StatusCode);
 
         Assert.NotEqual(Assert.Single(PostsFor(first.Id)).IdempotencyKey, Assert.Single(PostsFor(second.Id)).IdempotencyKey);
@@ -150,11 +150,11 @@ public sealed class CheckoutIdempotencyTests(StorefrontFactory factory) : IClass
         Assert.Equal(keys[0], keys[1]);
     }
 
-    /// <summary>The key already placed an order for a different request (an earlier attempt went
-    /// through unseen, then the cart changed): the customer is told to check their orders, and the
-    /// next attempt gets a new key.</summary>
+    /// <summary>The key already placed an order for a different request. With the body built from
+    /// the snapshot this shouldn't happen; if it does, it is treated as a changed cart (Milestone 6b
+    /// part 5): the "cart changed" message, and the next page load gets a new snapshot and key.</summary>
     [Fact]
-    public async Task AKeyAlreadyUsedForAnotherOrder_IsAFriendlyWarning_AndTheNextAttemptHasANewKey()
+    public async Task AKeyAlreadyUsedForAnotherOrder_IsTheCartChangedMessage_AndTheNextAttemptHasANewKey()
     {
         var item = factory.Inventory.Add("Spokeshave", 33m);
         using var browser = await ShopperWithCartAsync(item.Id);
@@ -186,11 +186,13 @@ public sealed class CheckoutIdempotencyTests(StorefrontFactory factory) : IClass
             factory.Orders.Override = null;
         }
 
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, warned.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, warned.StatusCode);
         var body = await warned.Content.ReadAsStringAsync();
-        Assert.Contains("check My orders", body, StringComparison.Ordinal);
+        Assert.Contains(Storefront.Web.Errors.BffProblemException.CartChangedType, body, StringComparison.Ordinal);
+        Assert.Contains("Your cart changed", body, StringComparison.Ordinal);
         Assert.DoesNotContain("internal-detail", body, StringComparison.Ordinal);
 
+        await browser.OpenCheckoutAsync();
         Assert.Equal(HttpStatusCode.Created, (await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping))).StatusCode);
         var keys = PostsFor(item.Id).Select(r => r.IdempotencyKey).ToList();
         Assert.Equal(2, keys.Count);
@@ -198,13 +200,14 @@ public sealed class CheckoutIdempotencyTests(StorefrontFactory factory) : IClass
     }
 
     /// <summary>A registered shopper with <paramref name="productId"/> in the cart, on the checkout
-    /// page (which starts the attempt).</summary>
+    /// page (whose summary starts the attempt).</summary>
     private async Task<StoreBrowser> ShopperWithCartAsync(Guid productId)
     {
         var browser = factory.Browser();
         await browser.RegisterAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(productId, 1));
         await browser.Http.GetStringAsync("/checkout");
+        await browser.OpenCheckoutAsync();
         return browser;
     }
 

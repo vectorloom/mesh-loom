@@ -76,6 +76,11 @@ public sealed class CheckoutApiController(CheckoutService checkout) : Controller
     [HttpGet("payment-methods")]
     public IReadOnlyList<PaymentOption> PaymentMethods() => TestPaymentTokens.Options;
 
+    /// <summary>Milestone 6b part 5: the order summary the checkout page shows, which is also the
+    /// attempt's snapshot: placing the order charges exactly these prices.</summary>
+    [HttpGet("summary")]
+    public Task<CartView> Summary(CancellationToken cancellationToken) => checkout.OpenAsync(cancellationToken);
+
     [HttpPost]
     public async Task<ActionResult<CheckoutResult>> PlaceOrder(CheckoutRequest request, CancellationToken cancellationToken)
     {

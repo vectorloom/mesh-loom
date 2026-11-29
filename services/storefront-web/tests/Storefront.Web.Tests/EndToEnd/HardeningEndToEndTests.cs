@@ -158,6 +158,7 @@ public sealed partial class StorefrontEndToEndTests
         {
             var page = await Http.GetStringAsync("/checkout");
             var csrf = MetaToken().Match(page).Groups[1].Value;
+            await GetJsonAsync("/api/checkout/summary");
 
             async Task<(HttpStatusCode, JsonElement)> ClickAsync()
             {

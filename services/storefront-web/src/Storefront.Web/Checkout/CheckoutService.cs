@@ -1,5 +1,6 @@
 using BuildingBlocks.Observability;
 using FluentValidation;
+using Microsoft.Extensions.Options;
 using Orders.Contracts;
 using Storefront.Web.Api;
 using Storefront.Web.Cart;
@@ -33,19 +34,17 @@ public sealed class CheckoutRequestValidator : AbstractValidator<CheckoutRequest
 }
 
 /// <summary>
-/// Places the signed-in customer's order from their session cart. The order is built only from
-/// server-side facts: every price is re-read from Inventory.Api now (never taken from the browser
-/// or the cart; since Milestone 6b Orders.Api checks it too, and refuses a stale one),
-/// the CustomerId is the Identity user id, and the payment method is one of the allow-listed test
-/// tokens. The token appears masked in every log line. The cart is cleared once Orders.Api has
-/// accepted the order.
-/// <para>
-/// Since Milestone 6b Orders.Api checks every price against Inventory.Api itself and refuses the
-/// order (409) if one changed between the Storefront's read and its own. The customer then gets a
-/// "prices changed" banner with the new prices and is asked to review the cart; the cart is kept.
-/// Every attempt sends its Idempotency-Key (<see cref="CheckoutAttempt"/>), so double clicks and
-/// retries place one order.
-/// </para>
+/// The signed-in customer's checkout. Since Milestone 6b part 5 the customer is charged exactly the
+/// prices the checkout page showed: <see cref="OpenAsync"/>, which the page calls when it loads,
+/// prices the cart from Inventory.Api once and keeps that as the attempt's
+/// <see cref="CheckoutSnapshot"/>, and <see cref="PlaceOrderAsync"/> sends the snapshot's prices
+/// and key without reading Inventory.Api again. No price ever comes from the browser or the cart.
+/// Orders.Api compares every price with its own read at submit, so a snapshot that went stale while
+/// the customer sat on the page is a 409: the customer sees the "prices changed" banner, the
+/// attempt ends, and the page shows the new prices under a new snapshot and key. A cart that no
+/// longer matches the snapshot (changed in another tab) never reaches Orders.Api. The CustomerId
+/// is the Identity user id, the payment method one of the allow-listed test tokens, masked in
+/// every log line. The cart is cleared once Orders.Api has accepted the order.
 /// </summary>
 public sealed class CheckoutService(
     SessionCart cart,
@@ -53,8 +52,46 @@ public sealed class CheckoutService(
     OrdersApiClient orders,
     CheckoutAttempt attempt,
     IValidator<CheckoutRequest> validator,
+    IOptions<CartOptions> cartOptions,
     ILogger<CheckoutService> logger)
 {
+    /// <summary>
+    /// What the checkout page shows: the current attempt's snapshot while the cart still matches
+    /// it (a reload keeps its prices and key, so it can't place a second order), otherwise the cart
+    /// priced now, saved as a new snapshot with a new key. With an unavailable product there is no
+    /// snapshot, and the page asks the customer to remove it first.
+    /// </summary>
+    public async Task<CartView> OpenAsync(CancellationToken cancellationToken)
+    {
+        var lines = await cart.GetAsync(cancellationToken);
+        var snapshot = await attempt.CurrentAsync(cancellationToken);
+        if (lines.Count > 0 && snapshot is not null && snapshot.Matches(lines))
+        {
+            return View(snapshot, []);
+        }
+
+        var products = lines.Count == 0 ? new Dictionary<Guid, Inventory.Contracts.ProductResponse?>() : await cartService.LookUpAsync(lines, cancellationToken);
+        var unavailable = lines.Where(l => products[l.ProductId] is null).Select(l => l.ProductId).ToList();
+        if (lines.Count == 0 || unavailable.Count > 0)
+        {
+            if (snapshot is not null)
+            {
+                await attempt.EndAsync(cancellationToken);
+            }
+
+            var available = lines.Where(l => products[l.ProductId] is not null)
+                .Select(l => new SnapshotLine(l.ProductId, products[l.ProductId]!.Name, l.Quantity, products[l.ProductId]!.Price))
+                .ToList();
+            return View(new CheckoutSnapshot(string.Empty, available), unavailable);
+        }
+
+        var fresh = new CheckoutSnapshot(
+            Guid.NewGuid().ToString(),
+            lines.Select(l => new SnapshotLine(l.ProductId, products[l.ProductId]!.Name, l.Quantity, products[l.ProductId]!.Price)).ToList());
+        await attempt.SaveAsync(fresh, cancellationToken);
+        return View(fresh, []);
+    }
+
     public async Task<CheckoutResult> PlaceOrderAsync(string customerId, CheckoutRequest request, CancellationToken cancellationToken)
     {
         var validation = await validator.ValidateAsync(request, cancellationToken);
@@ -71,41 +108,47 @@ public sealed class CheckoutService(
             throw BffProblemException.Unprocessable("Your cart is empty.");
         }
 
-        var products = await cartService.LookUpAsync(lines, cancellationToken);
-        if (products.Values.Any(p => p is null))
+        // No snapshot (the page wasn't loaded, or it showed an unavailable item) or one that no
+        // longer matches the cart: the customer hasn't seen prices for what would be ordered.
+        var snapshot = await attempt.CurrentAsync(cancellationToken);
+        if (snapshot is null || !snapshot.Matches(lines))
         {
-            throw BffProblemException.Unprocessable("Some items in your cart are no longer available. Remove them and try again.");
+            logger.LogInformation("Customer {CustomerId}'s cart doesn't match the checkout page they submitted; asking them to review it.", customerId);
+            await attempt.EndAsync(cancellationToken);
+            throw BffProblemException.CartChanged();
         }
 
         var orderRequest = new CreateOrderRequest(
             customerId,
-            lines.Select(line => new CreateOrderLineItemRequest(line.ProductId, line.Quantity, products[line.ProductId]!.Price)).ToList(),
+            snapshot.Lines.Select(line => new CreateOrderLineItemRequest(line.ProductId, line.Quantity, line.UnitPrice)).ToList(),
             request.PaymentMethodToken!,
             new ShippingDetails(request.Shipping!.RecipientName!.Trim(), request.Shipping.Address!.Trim()));
 
-        var idempotencyKey = await attempt.KeyAsync(cancellationToken);
         OrderResponse order;
         try
         {
-            order = await orders.CreateOrderAsync(orderRequest, idempotencyKey, cancellationToken);
+            order = await orders.CreateOrderAsync(orderRequest, snapshot.IdempotencyKey, cancellationToken);
         }
         catch (DownstreamApiException refused) when (refused.ProblemType == OrderProblemTypes.IdempotencyKeyReused)
         {
-            // This attempt's key already placed an order for a different cart or address: an
-            // earlier try that went through although the customer never saw its answer, then a
-            // change. Don't place another blindly; a new key makes a deliberate retry possible.
+            // The key already placed an order for a different request. With the body built from
+            // the snapshot that can't happen for an unchanged attempt (only the shipping form could
+            // differ); treat it like a changed cart: a fresh look, a new key.
             logger.LogWarning("Orders.Api refused customer {CustomerId}'s checkout: its idempotency key was already used for a different order.", customerId);
-            await attempt.FinishAsync(cancellationToken);
-            throw BffProblemException.Unprocessable(
-                "It looks like an earlier attempt already placed an order. Please check My orders before placing this one again.");
+            await attempt.EndAsync(cancellationToken);
+            throw BffProblemException.CartChanged();
         }
         catch (DownstreamApiException refused) when (refused.PriceChanges.Count > 0)
         {
-            logger.LogInformation("Orders.Api refused customer {CustomerId}'s order: {Count} price(s) changed.", customerId, refused.PriceChanges.Count);
+            // The snapshot went stale while the customer was on the page. Ending the attempt makes
+            // the next page load show the new prices under a new snapshot and key.
+            logger.LogInformation("Orders.Api refused customer {CustomerId}'s order: {Count} price(s) changed since the checkout page loaded.", customerId, refused.PriceChanges.Count);
+            await attempt.EndAsync(cancellationToken);
+            var names = snapshot.Lines.GroupBy(l => l.ProductId).ToDictionary(g => g.Key, g => g.First().Name);
             throw BffProblemException.PriceChanged(refused.PriceChanges
                 .Select(change => new PriceChangeView(
                     change.ProductId,
-                    products.TryGetValue(change.ProductId, out var product) && product is not null ? product.Name : "An item in your cart",
+                    names.TryGetValue(change.ProductId, out var name) ? name : "An item in your cart",
                     change.SubmittedPrice,
                     change.CurrentPrice))
                 .ToList());
@@ -113,7 +156,7 @@ public sealed class CheckoutService(
 
         MeshLoomTelemetry.TagOrder(order.OrderId);
         await cart.ClearAsync(cancellationToken);
-        await attempt.FinishAsync(cancellationToken);
+        await attempt.EndAsync(cancellationToken);
 
         logger.LogInformation(
             "Placed order {OrderId} for customer {CustomerId}: {LineCount} line(s), total {TotalAmount}, status {Status}, payment method {PaymentMethod}.",
@@ -125,6 +168,12 @@ public sealed class CheckoutService(
             TestPaymentTokens.Mask(request.PaymentMethodToken));
 
         return new CheckoutResult(order.OrderId, order.Status);
+    }
+
+    private CartView View(CheckoutSnapshot snapshot, IReadOnlyList<Guid> unavailable)
+    {
+        var views = snapshot.Lines.Select(l => new CartLineView(l.ProductId, l.Name, l.UnitPrice, l.Quantity, l.UnitPrice * l.Quantity)).ToList();
+        return new CartView(views, unavailable, views.Sum(v => v.Quantity), views.Sum(v => v.LineTotal), cartOptions.Value.MaxQuantityPerLine);
     }
 
     private static string ToCamelCase(string path) =>

@@ -28,7 +28,13 @@ public sealed class StorefrontFactory : WebApplicationFactory<Program>
 
     public FakeInventoryApi Inventory { get; } = new();
 
-    public FakeOrdersApi Orders { get; } = new();
+    public FakeOrdersApi Orders { get; }
+
+    public StorefrontFactory()
+    {
+        // Milestone 6b: like Orders.Api, the fake checks every price against Inventory.Api's.
+        Orders = new FakeOrdersApi { PriceSource = Inventory };
+    }
 
     public CapturingLoggerProvider Logs { get; } = new();
 
@@ -152,6 +158,15 @@ public sealed partial class StoreBrowser(HttpClient http) : IDisposable
         }));
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         return email;
+    }
+
+    /// <summary>What the checkout page's Vue code does when it loads (Milestone 6b part 5): GET
+    /// /api/checkout/summary, which takes the attempt's snapshot of prices and its key.</summary>
+    public async Task<Storefront.Web.Api.CartView> OpenCheckoutAsync()
+    {
+        using var response = await Http.GetAsync("/api/checkout/summary");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsync<Storefront.Web.Api.CartView>(response.Content))!;
     }
 
     /// <summary>A JSON call to the BFF, with the antiforgery header unless told otherwise.</summary>

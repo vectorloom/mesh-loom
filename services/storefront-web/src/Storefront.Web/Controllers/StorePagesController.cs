@@ -13,20 +13,17 @@ public sealed record OrderPageModel(Guid OrderId, IReadOnlyDictionary<Guid, stri
 /// loads, not a SPA). Browsing and the cart are anonymous; checkout and the order pages need a
 /// signed-in customer.
 /// </summary>
-public sealed class StorePagesController(OrdersApiClient orders, InventoryApiClient inventory, Checkout.CheckoutAttempt checkoutAttempt) : Controller
+public sealed class StorePagesController(OrdersApiClient orders, InventoryApiClient inventory) : Controller
 {
     [HttpGet("/cart")]
     public IActionResult Cart() => View();
 
-    /// <summary>Starts the checkout attempt (its Idempotency-Key) here rather than at the POST, so
-    /// concurrent POSTs from a double click find the same key in the session.</summary>
+    /// <summary>The page's Vue code loads GET /api/checkout/summary before it shows the form,
+    /// which takes the attempt's snapshot and Idempotency-Key (CheckoutService.OpenAsync), so the
+    /// POSTs of a double click find the same ones in the session.</summary>
     [Authorize]
     [HttpGet("/checkout")]
-    public async Task<IActionResult> Checkout(CancellationToken cancellationToken)
-    {
-        await checkoutAttempt.KeyAsync(cancellationToken);
-        return View();
-    }
+    public IActionResult Checkout() => View();
 
     [Authorize]
     [HttpGet("/orders")]

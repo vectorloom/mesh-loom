@@ -141,6 +141,11 @@ public sealed class FakeOrdersApi : FakeApi
     /// Orders.Api does.</summary>
     public ConcurrentDictionary<string, OrderResponse> ByIdempotencyKey { get; } = new();
 
+    /// <summary>Milestone 6b: when set, POST /v1/orders checks every line against these products,
+    /// as Orders.Api checks against Inventory.Api: a different price is a 409 price-changed, an
+    /// unknown product a 422. Refusals aren't stored under the key.</summary>
+    public FakeInventoryApi? PriceSource { get; set; }
+
     public int TokensIssued => _tokensIssued;
 
     public int TokenLifetimeSeconds { get; set; } = 1800;
@@ -215,6 +220,32 @@ public sealed class FakeOrdersApi : FakeApi
                 var replay = Json(HttpStatusCode.Created, replayed);
                 replay.Headers.Add("Idempotent-Replayed", "true");
                 return replay;
+            }
+
+            if (PriceSource is { } prices)
+            {
+                if (create.Items.Any(i => !prices.Products.ContainsKey(i.ProductId)))
+                {
+                    return Problem(HttpStatusCode.UnprocessableEntity, "Unknown product.", "internal-detail");
+                }
+
+                var changed = create.Items
+                    .Select((item, line) => new PriceChange(line, item.ProductId, item.UnitPrice, prices.Products[item.ProductId].Price))
+                    .Where(c => c.SubmittedPrice != c.CurrentPrice)
+                    .ToList();
+                if (changed.Count > 0)
+                {
+                    var refused = Json(HttpStatusCode.Conflict, new Dictionary<string, object?>
+                    {
+                        ["type"] = OrderProblemTypes.PriceChanged,
+                        ["title"] = "Prices changed.",
+                        ["status"] = 409,
+                        ["detail"] = "internal-detail",
+                        [OrderProblemExtensions.PriceChanges] = changed,
+                    });
+                    refused.Content.Headers.ContentType = new("application/problem+json");
+                    return refused;
+                }
             }
 
             Placed.Add(create);

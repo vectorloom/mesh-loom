@@ -13,6 +13,9 @@ public sealed class BffProblemException(
     /// <summary>Milestone 6b: the Storefront's own problem types the UI acts on.</summary>
     public const string PriceChangedType = "/problems/price-changed";
 
+    /// <summary>Milestone 6b part 5: the cart isn't what the checkout page showed.</summary>
+    public const string CartChangedType = "/problems/cart-changed";
+
     /// <summary>The ProblemDetails type, when the UI needs to tell this problem apart.</summary>
     public string? Type { get; } = type;
 
@@ -35,6 +38,14 @@ public sealed class BffProblemException(
     public static BffProblemException NotFound(string title) => new(StatusCodes.Status404NotFound, title);
 
     public static BffProblemException Unprocessable(string title) => new(StatusCodes.Status422UnprocessableEntity, title);
+
+    /// <summary>Milestone 6b part 5: the cart no longer matches the checkout page the customer
+    /// submitted (changed in another tab, say). Nothing was sent to Orders.Api; the page loads a
+    /// freshly priced summary for the customer to review.</summary>
+    public static BffProblemException CartChanged() => new(
+        StatusCodes.Status409Conflict,
+        "Your cart changed since you opened checkout. Please review your order and place it again.",
+        type: CartChangedType);
 
     /// <summary>Milestone 6b: Orders.Api refused the order because prices changed; the UI shows
     /// <paramref name="changes"/> and sends the customer back to the cart.</summary>

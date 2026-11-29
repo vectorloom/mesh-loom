@@ -1,5 +1,6 @@
-// Checkout: the shipping form and a test payment method, POST /api/checkout. The server builds
-// the order from its own prices and the signed-in customer; the browser sends only the form.
+// Checkout: the order summary, the shipping form and a test payment method, POST /api/checkout.
+// The summary (GET /api/checkout/summary) is the server's snapshot of this checkout: the order is
+// placed at exactly the prices shown here, from the server's copy; the browser sends only the form.
 // Field errors from the BFF's ProblemDetails show under their fields. If a price changed while
 // the customer was checking out, Orders.Api refuses the order and the page lists the new prices
 // and sends them back to the cart (Milestone 6b).
@@ -23,12 +24,8 @@
     },
     async mounted() {
       try {
-        const [cart, methods] = await Promise.all([api.get('/api/cart'), api.get('/api/checkout/payment-methods')]);
-        this.cart = cart;
+        const [, methods] = await Promise.all([this.loadSummary(), api.get('/api/checkout/payment-methods')]);
         this.paymentMethods = methods;
-        if (cart.unavailable.length) {
-          this.error = 'Some items in your cart are no longer available. Remove them from your cart first.';
-        }
       } catch (e) {
         this.error = e.title;
       } finally {
@@ -37,6 +34,14 @@
     },
     methods: {
       money: api.money,
+      // A new summary after a refusal is a new snapshot: fresh prices and a new attempt.
+      async loadSummary() {
+        const cart = await api.get('/api/checkout/summary');
+        this.cart = cart;
+        if (cart.unavailable.length) {
+          this.error = 'Some items in your cart are no longer available. Remove them from your cart first.';
+        }
+      },
       fieldError(field) {
         const messages = this.fieldErrors[field];
         return messages && messages.length ? messages[0] : '';
@@ -53,9 +58,14 @@
           });
           window.location.href = '/orders/' + result.orderId;
         } catch (e) {
-          if (e.problem && e.problem.type === '/problems/price-changed') {
+          if (e.problem && (e.problem.type === '/problems/price-changed' || e.problem.type === '/problems/cart-changed')) {
             this.priceChanges = e.problem.priceChanges || [];
             this.error = e.title;
+            try {
+              await this.loadSummary();
+            } catch (reload) {
+              this.error = reload.title;
+            }
             this.placing = false;
             return;
           }

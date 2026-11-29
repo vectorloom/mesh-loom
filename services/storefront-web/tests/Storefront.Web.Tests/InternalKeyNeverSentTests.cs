@@ -26,6 +26,7 @@ public sealed class InternalKeyNeverSentTests(StorefrontFactory factory) : IClas
         Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync("/api/products")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync("/api/products/categories")).StatusCode);
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(drill.Id, 1));
+        await browser.OpenCheckoutAsync();
         var checkout = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", new ShippingForm("Key Guard", "1 Header Lane")));
         Assert.Equal(HttpStatusCode.Created, checkout.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync(checkout.Headers.Location)).StatusCode);
