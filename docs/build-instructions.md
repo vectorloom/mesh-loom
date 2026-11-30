@@ -1,5 +1,7 @@
 # Build Instructions — Order Processing Reference Architecture (.NET 10)
 
+> These are the original prompts as written. Where they disagree with docs/architecture.md, the architecture doc reflects what was actually built and tested.
+
 **Repo:** `vectorloom/mesh-loom`
 
 How to use this doc: it's broken into **milestones**. Paste one milestone's "Prompt for Claude Code" block into Claude Code, let it finish, review/build/run, then move to the next milestone. Milestone 0 creates the repo and pushes it to GitHub, and copies the architecture doc in, so every later milestone's prompt can just say "see `docs/architecture.md`" instead of re-explaining the whole system.

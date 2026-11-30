@@ -398,6 +398,9 @@ services:
       # tests send one); an internet-facing gateway sets this to false (section 16).
       Observability__AcceptIncomingTraceContext: "true"
       ReverseProxy__Clusters__orders-api__Destinations__primary__Address: http://orders-api:8080
+      # Requests per minute for each partner client (storefront-web has its own, higher limit in
+      # appsettings.json). Lower it to see a 429 (docs/architecture.md section 10).
+      Gateway__RateLimiting__PerClient__PermitLimit: ${GATEWAY_PARTNER_PERMIT_LIMIT:-120}
       PartnerAuth__SigningKey: ${ORDERS_PARTNER_SIGNING_KEY:?ORDERS_PARTNER_SIGNING_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5100:8080"
