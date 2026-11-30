@@ -61,7 +61,7 @@ public abstract class FakeApi : HttpMessageHandler
             await Task.Delay(delay, cancellationToken);
         }
 
-        if (request.RequestUri.AbsolutePath == "/health")
+        if (request.RequestUri.AbsolutePath is "/health" or "/health/ready")
         {
             return Override?.Invoke(seen) ?? new HttpResponseMessage(HttpStatusCode.OK);
         }

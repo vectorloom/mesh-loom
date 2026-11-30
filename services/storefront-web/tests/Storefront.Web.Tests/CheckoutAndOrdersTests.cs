@@ -162,9 +162,11 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         Assert.Equal(placedBefore + 1, factory.Orders.Placed.Count);
     }
 
-    /// <summary>Milestone 7: the gateway's rate limit (a 429 whose Retry-After is longer than the
-    /// Storefront will wait) reaches the customer as "we're busy", with Retry-After. Nothing was
-    /// placed and the attempt keeps its key, so trying again sends the SAME Idempotency-Key.</summary>
+    /// <summary>Milestone 7: the gateway's rate limit (a 429 with Retry-After: 60, far longer than
+    /// OrdersApi:MaxRetryAfter) reaches the customer as "we're busy", with Retry-After, straight away:
+    /// the pipeline doesn't wait 60 s, and the answer comes well inside the Orders client's total
+    /// timeout (3 s in these tests). Nothing was placed and the attempt keeps its key, so trying
+    /// again sends the SAME Idempotency-Key.</summary>
     [Fact]
     public async Task Checkout_RateLimitedByTheGateway_IsTheBusyProblem_AndTheNextTryUsesTheSameKey()
     {
@@ -176,8 +178,9 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         var postsBefore = factory.Orders.OrderCalls.Count(r => r.Method == HttpMethod.Post);
         var placedBefore = factory.Orders.Placed.Count;
 
-        factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" ? TooManyRequests(TimeSpan.FromSeconds(30)) : null;
+        factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" ? TooManyRequests(TimeSpan.FromSeconds(60)) : null;
         HttpResponseMessage limited;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             limited = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
@@ -189,10 +192,12 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
 
         var again = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
 
+        var elapsed = clock.Elapsed;
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.True(elapsed < TimeSpan.FromSeconds(3), $"The 429 took {elapsed} to come back: the Retry-After was waited out.");
         var problem = await limited.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("We're busy right now. Please try again in a moment.", problem.GetProperty("title").GetString());
-        Assert.Equal(TimeSpan.FromSeconds(30), limited.Headers.RetryAfter?.Delta);
+        Assert.Equal(TimeSpan.FromSeconds(60), limited.Headers.RetryAfter?.Delta);
         Assert.Equal(HttpStatusCode.Created, again.StatusCode);
         var posts = factory.Orders.OrderCalls.Where(r => r.Method == HttpMethod.Post).Skip(postsBefore).ToList();
         Assert.Equal(2, posts.Count); // the long Retry-After wasn't waited out: one POST, then the customer's retry

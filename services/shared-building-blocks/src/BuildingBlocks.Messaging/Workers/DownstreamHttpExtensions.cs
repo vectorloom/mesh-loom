@@ -86,18 +86,21 @@ public static class DownstreamHttpExtensions
         return client;
     }
 
-    /// <summary>A readiness check against the /health liveness endpoint of the API whose base URL
-    /// is at <paramref name="baseUrlKey"/>.</summary>
+    /// <summary>A readiness check against the API whose base URL is at <paramref name="baseUrlKey"/>:
+    /// its /health liveness endpoint by default, or <paramref name="healthPath"/> (relative to the
+    /// base URL). Milestone 7: the Storefront passes "health/ready" for the gateway, whose readiness
+    /// is Orders.Api's reachability; its liveness would say nothing about Orders.Api.</summary>
     public static IHealthChecksBuilder AddDownstreamApiCheck(
         this IHealthChecksBuilder builder,
         string name,
         string baseUrlKey,
-        IEnumerable<string> tags) =>
+        IEnumerable<string> tags,
+        string healthPath = "health") =>
         builder.Add(new HealthCheckRegistration(
             name,
             sp => new DownstreamApiHealthCheck(
                 sp.GetRequiredService<IHttpClientFactory>(),
-                new Uri(BaseUri(sp, baseUrlKey), "health")),
+                new Uri(BaseUri(sp, baseUrlKey), healthPath)),
             failureStatus: null,
             tags));
 

@@ -133,7 +133,9 @@ builder.Services.AddControllersWithViews(options => options.Filters.Add(new Auto
 builder.Services.AddHealthChecks()
     .AddDbContextCheck<StorefrontIdentityDbContext>(name: "identity-db", tags: ["ready"])
     .AddDownstreamApiCheck("inventory-api", "InventoryApi:BaseUrl", tags: ["ready"])
-    .AddDownstreamApiCheck("orders-api", "OrdersApi:BaseUrl", tags: ["ready"]);
+    // OrdersApi:BaseUrl is the gateway (Milestone 7), so this asks for the gateway's /health/ready,
+    // which checks Orders.Api. Its /health (liveness) would report ready while Orders.Api is down.
+    .AddDownstreamApiCheck("orders-api", "OrdersApi:BaseUrl", tags: ["ready"], healthPath: "health/ready");
 
 var app = builder.Build();
 
