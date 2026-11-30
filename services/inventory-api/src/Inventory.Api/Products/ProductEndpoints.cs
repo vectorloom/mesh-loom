@@ -53,6 +53,48 @@ public static class ProductEndpoints
         .WithSummary("The distinct product categories, sorted.")
         .Produces<IReadOnlyList<string>>();
 
+        // Milestone 6b: several products by id in one read, so Orders.Api can price an order
+        // with one call. Open like the other product reads. Duplicates count once; unknown ids are
+        // left out of the list rather than failing the call (the caller decides what a missing
+        // product means); more than ProductBatch.MaxIds distinct ids, none, or one that isn't a
+        // Guid is a 400.
+        group.MapGet("/products/batch", async (InventoryDbContext db, string? ids, CancellationToken cancellationToken) =>
+        {
+            var parts = (ids ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var wanted = new HashSet<Guid>();
+            foreach (var part in parts)
+            {
+                if (!Guid.TryParse(part, out var id))
+                {
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["ids"] = [$"'{Truncate(part)}' is not a product id."] });
+                }
+
+                wanted.Add(id);
+            }
+
+            if (wanted.Count == 0)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["ids"] = ["Give at least one product id."] });
+            }
+
+            if (wanted.Count > ProductBatch.MaxIds)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["ids"] = [$"Give at most {ProductBatch.MaxIds} product ids."] });
+            }
+
+            IReadOnlyList<ProductResponse> found = (await db.Products
+                    .AsNoTracking()
+                    .Where(p => wanted.Contains(p.Id))
+                    .ToListAsync(cancellationToken))
+                .Select(p => p.ToResponse())
+                .ToList();
+            return Results.Ok(found);
+        })
+        .WithName("GetProductsByIds")
+        .WithSummary($"Several products by id (ids=a,b,c; at most {ProductBatch.MaxIds} distinct). Unknown ids are left out.")
+        .Produces<IReadOnlyList<ProductResponse>>()
+        .ProducesValidationProblem();
+
         group.MapGet("/products/{id:guid}", async (Guid id, InventoryDbContext db, CancellationToken cancellationToken) =>
         {
             var product = await db.Products.FindAsync([id], cancellationToken);
@@ -67,4 +109,6 @@ public static class ProductEndpoints
 
         return group;
     }
+
+    private static string Truncate(string value) => value.Length <= 40 ? value : value[..40] + "...";
 }

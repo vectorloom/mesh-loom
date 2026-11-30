@@ -30,7 +30,7 @@ public class OutboxTraceContextTests(OrdersApiFixture fixture)
         {
             Content = JsonContent.Create(new CreateOrderRequest(
                 $"customer-{Guid.NewGuid():N}",
-                [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 5m)],
+                [fixture.Inventory.Line(5m, 1)],
                 TestOrderData.PaymentMethodToken,
                 TestOrderData.Shipping)),
         };
@@ -61,7 +61,7 @@ public class OutboxTraceContextTests(OrdersApiFixture fixture)
         {
             Content = JsonContent.Create(new CreateOrderRequest(
                 $"customer-{Guid.NewGuid():N}",
-                [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 5m)],
+                [fixture.Inventory.Line(5m, 1)],
                 TestOrderData.PaymentMethodToken,
                 TestOrderData.Shipping)),
         };

@@ -7,7 +7,9 @@ using MeshLoom.Testing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Orders.Api.Pricing;
 using Orders.Infrastructure;
 using Testcontainers.MsSql;
 using Testcontainers.ServiceBus;
@@ -64,16 +66,28 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
 
     public const string StorefrontClientId = "storefront-web";
 
+    /// <summary>Milestone 6b: a second partner, for the per-client ownership tests (generated
+    /// secret, like the others).</summary>
+    public const string OtherPartnerClientId = "partner-other";
+
+    public static readonly string OtherPartnerClientSecret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+
     public static readonly string PartnerClientSecret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
 
     public static readonly string StorefrontClientSecret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
 
-    private static readonly string SigningKey = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+    /// <summary>Generated per run. Exposed so a test can mint a token PartnerTokenService never
+    /// would (for example one without a client_id).</summary>
+    public static readonly string SigningKey = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
 
     private IContainer _eventGridContainer = null!;
     private string _eventGridConfigPath = null!;
 
     public TestWebhookReceiver WebhookReceiver { get; private set; } = null!;
+
+    /// <summary>Milestone 6b: Inventory.Api's product reads, which Orders.Api prices every order
+    /// from. Register a test's products here (<see cref="FakeInventoryApi.Line"/>).</summary>
+    public FakeInventoryApi Inventory { get; } = new();
 
     /// <summary>The namespace topic Orders.Api publishes to, with the same two subscriptions as
     /// infra/eventgrid-config: a pull (queue) subscription, as Workers.Notification consumes it,
@@ -114,9 +128,20 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
                 ["PartnerAuth:SigningKey"] = SigningKey,
                 [$"PartnerAuth:Clients:{PartnerClientId}"] = PartnerClientSecret,
                 [$"PartnerAuth:Clients:{StorefrontClientId}"] = StorefrontClientSecret,
+                [$"PartnerAuth:Clients:{OtherPartnerClientId}"] = OtherPartnerClientSecret,
                 ["Serilog:MinimumLevel:Override:MassTransit"] = "Debug",
+                ["InventoryApi:BaseUrl"] = "http://inventory.test",
+                // Fast retries, so the outage tests are quick; a breaker that needs many calls, so
+                // one outage test can't open it for the rest of the collection.
+                ["DownstreamHttp:Resilience:AttemptTimeout:Timeout"] = "00:00:02",
+                ["DownstreamHttp:Resilience:TotalRequestTimeout:Timeout"] = "00:00:05",
+                ["DownstreamHttp:Resilience:Retry:Delay"] = "00:00:00.010",
+                ["DownstreamHttp:Resilience:Retry:MaxRetryAttempts"] = "2",
+                ["DownstreamHttp:Resilience:CircuitBreaker:MinimumThroughput"] = "1000",
             });
         });
+        builder.ConfigureTestServices(services =>
+            services.AddHttpClient<InventoryApiClient>().ConfigurePrimaryHttpMessageHandler(() => Inventory));
     }
 
     /// <summary>Runs <paramref name="action"/> against a fresh, DI-resolved DbContext scoped to

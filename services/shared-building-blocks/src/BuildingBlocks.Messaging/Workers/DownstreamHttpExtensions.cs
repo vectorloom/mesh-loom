@@ -137,9 +137,8 @@ public sealed class DownstreamApiClientOptions
     /// workers and the saga hold that key; the Storefront turns it off.</summary>
     public bool SendInternalApiKey { get; set; } = true;
 
-    /// <summary>Retry POST, PUT, PATCH and DELETE too (default). Safe for the workers, whose calls
-    /// are idempotent by OrderId or Idempotency-Key; turn it off for a call that isn't
-    /// (Orders.Api's POST /v1/orders has no idempotency key, so a retry could place a second
-    /// order).</summary>
+    /// <summary>Retry POST, PUT, PATCH and DELETE too (default). Safe for calls that are idempotent
+    /// by OrderId or an Idempotency-Key (the workers' calls, and since Milestone 6b the Storefront's
+    /// POST /v1/orders); turn it off for a call that isn't, where a retry could act twice.</summary>
     public bool RetryUnsafeMethods { get; set; } = true;
 }

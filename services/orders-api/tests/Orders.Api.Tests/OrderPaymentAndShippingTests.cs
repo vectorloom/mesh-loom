@@ -18,7 +18,7 @@ public class OrderPaymentAndShippingTests(OrdersApiFixture fixture)
         var client = await fixture.CreateAuthorizedClientAsync();
         var request = new CreateOrderRequest(
             $"customer-{Guid.NewGuid():N}",
-            [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, 10m)],
+            [fixture.Inventory.Line(10m, 1)],
             TestOrderData.PaymentMethodToken,
             TestOrderData.Shipping);
 
@@ -52,7 +52,7 @@ public class OrderPaymentAndShippingTests(OrdersApiFixture fixture)
         var response = await client.PostAsJsonAsync("/v1/orders", new
         {
             customerId = "customer-1",
-            items = new[] { new { productId = Guid.NewGuid(), quantity = 1, unitPrice = 10m } },
+            items = new[] { new { productId = fixture.Inventory.Add(10m), quantity = 1, unitPrice = 10m } },
         });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);

@@ -7,8 +7,9 @@ using Orders.Infrastructure;
 namespace Orders.Api.Orders;
 
 /// <summary>Milestone 5: one customer's orders, newest first, for the Storefront's "my orders"
-/// page (GET /v1/orders?customerId=).</summary>
-public record ListCustomerOrdersQuery(string CustomerId, int Skip, int Take) : IRequest<OrderListResponse>;
+/// page (GET /v1/orders?customerId=). Since Milestone 6b, only the orders <paramref name="ClientId"/>
+/// created (none for a null client).</summary>
+public record ListCustomerOrdersQuery(string CustomerId, int Skip, int Take, string? ClientId) : IRequest<OrderListResponse>;
 
 public class ListCustomerOrdersQueryValidator : AbstractValidator<ListCustomerOrdersQuery>
 {
@@ -26,7 +27,13 @@ public class ListCustomerOrdersQueryHandler(OrdersDbContext db) : IRequestHandle
 {
     public async Task<OrderListResponse> Handle(ListCustomerOrdersQuery query, CancellationToken cancellationToken)
     {
-        var orders = db.Orders.AsNoTracking().Where(o => o.CustomerId == query.CustomerId);
+        if (query.ClientId is null)
+        {
+            // As in GetOrderQueryHandler: "== null" would match every order placed before 6b.
+            return new OrderListResponse([], query.Skip, query.Take, 0);
+        }
+
+        var orders = db.Orders.AsNoTracking().Where(o => o.CustomerId == query.CustomerId && o.CreatedByClientId == query.ClientId);
         var totalCount = await orders.CountAsync(cancellationToken);
         var page = await orders
             .OrderByDescending(o => o.CreatedAt)

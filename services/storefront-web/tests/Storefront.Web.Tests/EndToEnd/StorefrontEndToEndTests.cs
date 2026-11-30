@@ -187,9 +187,12 @@ public sealed partial class StorefrontEndToEndTests(Xunit.Abstractions.ITestOutp
         /// knows the order's TraceId (the Storefront accepts incoming trace context locally).</param>
         public async Task<Guid> CheckoutAsync(string? traceParent = null)
         {
-            // The checkout page renders the token the Vue code sends, like a real visit.
+            // The checkout page renders the token the Vue code sends, like a real visit, and the
+            // Vue code loads the summary, the snapshot whose prices the order is placed at
+            // (Milestone 6b part 5).
             var page = await Http.GetAsync("/checkout");
             Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            await GetJsonAsync("/api/checkout/summary");
             var result = await SendAsync(HttpMethod.Post, "/api/checkout", new
             {
                 paymentMethodToken = "pm_test_visa",

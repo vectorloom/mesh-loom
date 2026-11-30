@@ -76,6 +76,11 @@ public sealed class CheckoutApiController(CheckoutService checkout) : Controller
     [HttpGet("payment-methods")]
     public IReadOnlyList<PaymentOption> PaymentMethods() => TestPaymentTokens.Options;
 
+    /// <summary>Milestone 6b part 5: the order summary the checkout page shows, which is also the
+    /// attempt's snapshot: placing the order charges exactly these prices.</summary>
+    [HttpGet("summary")]
+    public Task<CartView> Summary(CancellationToken cancellationToken) => checkout.OpenAsync(cancellationToken);
+
     [HttpPost]
     public async Task<ActionResult<CheckoutResult>> PlaceOrder(CheckoutRequest request, CancellationToken cancellationToken)
     {
@@ -84,9 +89,11 @@ public sealed class CheckoutApiController(CheckoutService checkout) : Controller
     }
 }
 
-/// <summary>The signed-in customer's orders. Orders.Api lets the Storefront's token read any
-/// order, so ownership is checked here: someone else's order is a 404, exactly like one that
-/// doesn't exist (no IDOR through the BFF).</summary>
+/// <summary>The signed-in customer's orders. Ownership is checked here: someone else's order is a
+/// 404, exactly like one that doesn't exist (no IDOR through the BFF). This check is per
+/// customer and stays after Milestone 6b: Orders.Api now scopes its partner reads per client (the
+/// Storefront's token sees only orders the Storefront placed), but every Storefront customer's
+/// orders are placed by that one client, so only this check keeps one customer out of another's.</summary>
 [ApiController]
 [Authorize]
 [Route("api/orders")]

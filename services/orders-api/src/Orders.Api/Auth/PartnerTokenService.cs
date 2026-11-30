@@ -32,8 +32,8 @@ public class PartnerTokenService(IOptions<PartnerAuthOptions> options)
 
         Claim[] claims =
         [
-            new Claim("client_id", clientId),
-            new Claim("scope", "partner.orders"),
+            new Claim(PartnerClaims.ClientId, clientId),
+            new Claim(PartnerClaims.Scope, PartnerClaims.OrdersScope),
         ];
 
         var now = DateTime.UtcNow;

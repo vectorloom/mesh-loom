@@ -3,16 +3,18 @@
 // antiforgery token from the layout's <meta name="csrf-token">.
 //
 // A failed call rejects with a StoreApiError holding the BFF's ProblemDetails, already in
-// friendly words: `title` for a banner, `fieldErrors` ({ "shipping.address": ["..."] }) for forms.
+// friendly words: `title` for a banner, `fieldErrors` ({ "shipping.address": ["..."] }) for forms,
+// and `problem`, the whole ProblemDetails, for a page that acts on its `type` and extra members.
 (function () {
   'use strict';
 
   class StoreApiError extends Error {
-    constructor(status, title, fieldErrors) {
+    constructor(status, title, fieldErrors, problem) {
       super(title);
       this.status = status;
       this.title = title;
       this.fieldErrors = fieldErrors || {};
+      this.problem = problem || {};
     }
   }
 
@@ -60,7 +62,7 @@
 
     if (!response.ok) {
       const title = json && json.title ? json.title : 'Something went wrong. Please try again.';
-      throw new StoreApiError(response.status, title, json && json.errors);
+      throw new StoreApiError(response.status, title, json && json.errors, json);
     }
 
     return json;

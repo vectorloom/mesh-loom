@@ -57,8 +57,8 @@ public class FraudCheckTests(OrdersApiFixture fixture)
 
         await using var transaction = await db.Database.BeginTransactionAsync();
 
-        var flagged = await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), HighValue)));
-        var normal = await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), 50m)));
+        var flagged = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), HighValue)))).Order;
+        var normal = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), 50m)))).Order;
 
         Assert.Equal("PendingReview", flagged.Status);
         Assert.Equal("Pending", normal.Status);
@@ -105,9 +105,9 @@ public class FraudCheckTests(OrdersApiFixture fixture)
 
     private static string NewCustomer() => $"fraud-check-{Guid.NewGuid():N}";
 
-    private static CreateOrderRequest Request(string customerId, decimal total) => new(
+    private CreateOrderRequest Request(string customerId, decimal total) => new(
         customerId,
-        [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, total)],
+        [fixture.Inventory.Line(total, 1)],
         TestOrderData.PaymentMethodToken,
         TestOrderData.Shipping);
 }

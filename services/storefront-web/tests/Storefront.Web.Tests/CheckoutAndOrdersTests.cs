@@ -11,17 +11,22 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
 {
     private static readonly ShippingForm Shipping = new("Ada Lovelace", "1 Analytical Engine Way, London");
 
+    /// <summary>Milestone 6b part 5: the order is placed at the prices the checkout page showed
+    /// (read from Inventory.Api when it loaded), never the cart's and never the browser's, without
+    /// reading Inventory.Api again at submit.</summary>
     [Fact]
-    public async Task Checkout_UsesInventorysPrices_TheUsersId_AndClearsTheCart()
+    public async Task Checkout_UsesThePricesThePageShowed_TheUsersId_AndClearsTheCart()
     {
         var drill = factory.Inventory.Add("Drill", 80m);
         using var browser = factory.Browser();
         var email = await browser.RegisterAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(drill.Id, 2));
 
-        // The price moved after it went into the cart, and the browser claims yet another one;
-        // only Inventory.Api's price at checkout counts.
+        // The price moved after it went into the cart, before the checkout page loaded: the page
+        // shows 95, and the browser then claims yet another price, which is ignored.
         factory.Inventory.SetPrice(drill.Id, 95m);
+        Assert.Equal(95m, Assert.Single((await browser.OpenCheckoutAsync()).Lines).UnitPrice);
+        var inventoryReadsBefore = factory.Inventory.Requests.Count(r => r.PathAndQuery.StartsWith("/v1/products/", StringComparison.Ordinal));
         var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new
         {
             paymentMethodToken = "pm_test_visa",
@@ -31,6 +36,7 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         });
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(inventoryReadsBefore, factory.Inventory.Requests.Count(r => r.PathAndQuery.StartsWith("/v1/products/", StringComparison.Ordinal)));
         var result = await response.Content.ReadFromJsonAsync<CheckoutResult>();
         Assert.Equal($"/orders/{result!.OrderId}", response.Headers.Location?.ToString());
 
@@ -56,6 +62,7 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         using var browser = factory.Browser();
         await browser.RegisterAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        await browser.OpenCheckoutAsync();
         var placedBefore = factory.Orders.Placed.Count;
 
         var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest(token, Shipping));
@@ -72,6 +79,7 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         using var browser = factory.Browser();
         await browser.RegisterAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        await browser.OpenCheckoutAsync();
 
         var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_amex", new ShippingForm("  ", new string('x', 501))));
 
@@ -87,15 +95,17 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         using var browser = factory.Browser();
         await browser.RegisterAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        await browser.OpenCheckoutAsync();
 
         var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_mastercard", Shipping));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
 
-        // A failing checkout logs too (downstream 503 after the retries are off for POST).
+        // A failing checkout logs too (downstream 503 on every attempt, retries included).
         factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
         try
         {
             await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+            await browser.OpenCheckoutAsync();
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_mastercard", Shipping))).StatusCode);
         }
         finally
@@ -113,28 +123,43 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         Assert.DoesNotContain(logs, e => $"{e.Message} {e.Exception} {e.Properties}".Contains("pm_test_master", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The Milestone 6 part 0 guard, turned around by Milestone 6b part 3 (docs/architecture.md
+    /// section 18): POST /v1/orders used to be sent exactly once because it had no idempotency key.
+    /// Now it always carries the checkout attempt's Idempotency-Key, so the pipeline retries it like
+    /// any call, every attempt with the same key, and a 503 that clears places one order.
+    /// </summary>
     [Fact]
-    public async Task Checkout_DoesNotRetryThePost_WhichHasNoIdempotencyKey()
+    public async Task Checkout_RetriesThePost_WithTheSameIdempotencyKey()
     {
         var item = factory.Inventory.Add("Jigsaw", 55m);
         using var browser = factory.Browser();
         await browser.RegisterAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        await browser.OpenCheckoutAsync();
         var postsBefore = factory.Orders.OrderCalls.Count(r => r.Method == HttpMethod.Post);
-        factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
+        var placedBefore = factory.Orders.Placed.Count;
+        var attempts = 0;
+        factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" && Interlocked.Increment(ref attempts) == 1
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : null;
+        HttpResponseMessage response;
         try
         {
-            var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
-
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
         }
         finally
         {
             factory.Orders.Override = null;
         }
 
-        Assert.Equal(postsBefore + 1, factory.Orders.OrderCalls.Count(r => r.Method == HttpMethod.Post));
-        Assert.Single((await browser.Http.GetFromJsonAsync<CartView>("/api/cart"))!.Lines); // kept for another try
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var posts = factory.Orders.OrderCalls.Where(r => r.Method == HttpMethod.Post).Skip(postsBefore).ToList();
+        Assert.Equal(2, posts.Count);
+        Assert.NotNull(posts[0].IdempotencyKey);
+        Assert.Equal(posts[0].IdempotencyKey, posts[1].IdempotencyKey);
+        Assert.Equal(posts[0].Body, posts[1].Body); // the same request, resent by the pipeline
+        Assert.Equal(placedBefore + 1, factory.Orders.Placed.Count);
     }
 
     [Fact]
@@ -148,6 +173,9 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
     }
 
+    /// <summary>The product vanished after the checkout page loaded: Orders.Api (here its fake)
+    /// refuses the unknown product. CheckoutSnapshotTests covers a page that loads after it
+    /// vanished.</summary>
     [Fact]
     public async Task Checkout_WithAnItemInventoryNoLongerKnows_Is422_AndPlacesNothing()
     {
@@ -155,6 +183,7 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         using var browser = factory.Browser();
         await browser.RegisterAsync();
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        await browser.OpenCheckoutAsync();
         factory.Inventory.Products.TryRemove(item.Id, out _);
         var placedBefore = factory.Orders.Placed.Count;
 

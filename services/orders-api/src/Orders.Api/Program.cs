@@ -3,6 +3,7 @@ using Asp.Versioning;
 using Azure;
 using Azure.Messaging.EventGrid.Namespaces;
 using BuildingBlocks.Messaging;
+using BuildingBlocks.Messaging.Workers;
 using BuildingBlocks.Observability;
 using BuildingBlocks.ServiceAuth;
 using FluentValidation;
@@ -12,11 +13,15 @@ using MassTransit;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Orders.Api.Auth;
+using Orders.Api.Idempotency;
 using Orders.Api.Orders;
+using Orders.Api.Pricing;
 using Orders.Api.Validation;
+using Orders.Contracts;
 using Orders.Domain;
 using Orders.Infrastructure;
 using Orders.Infrastructure.Outbox;
@@ -40,6 +45,21 @@ builder.Services.AddValidatorsFromAssemblyContaining<CreateOrderCommandValidator
 // First-order high-value review rule (FraudCheck:HighValueThreshold), applied when an order is
 // placed -- see CreateOrderCommandHandler.
 builder.Services.AddFraudChecks(builder.Configuration);
+
+// Milestone 6b: current prices for CreateOrderCommandHandler, from Inventory.Api's open product
+// reads (GET /v1/products/batch). The shared downstream pipeline (timeouts, retries, breaker from
+// DownstreamHttp:Resilience, 2 s connect timeout); no internal key, as the reads are public. It
+// sends only GETs, so the default retry of every method is safe.
+builder.Services.AddDownstreamApiClient<InventoryApiClient>(
+    InventoryApiClient.BaseUrlKey,
+    builder.Configuration,
+    o => o.SendInternalApiKey = false);
+
+// Milestone 6b: Idempotency-Key on POST /v1/orders. Keys live Idempotency:KeyLifetime (24 h);
+// an hourly sweep deletes expired ones.
+builder.Services.Configure<IdempotencyOptions>(builder.Configuration.GetSection(IdempotencyOptions.SectionName));
+builder.Services.TryAddSingleton(TimeProvider.System);
+builder.Services.AddHostedService<IdempotencyKeyCleanupService>();
 
 builder.Services.AddIntegrationEventBus();
 builder.Services.AddScoped<IEventGridOutboxWriter, EventGridOutboxDbWriter>();
@@ -107,7 +127,11 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
     });
 
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy("PartnerApi", policy => policy.RequireClaim("scope", "partner.orders"));
+    // Milestone 6b: the partner order endpoints are scoped to the calling client, so a token must
+    // say which client it is (every token PartnerTokenService issues does).
+    .AddPolicy("PartnerApi", policy => policy
+        .RequireClaim(PartnerClaims.Scope, PartnerClaims.OrdersScope)
+        .RequireClaim(PartnerClaims.ClientId));
 
 // Worker-facing endpoints (/v1/internal/...): adds the InternalApiKey scheme and InternalService
 // policy alongside partner JwtBearer, which stays the default scheme.
@@ -128,6 +152,8 @@ builder.Services.AddSwaggerGen(options =>
     options.SwaggerDoc("v1", new OpenApiInfo { Title = "Orders.Api", Version = "v1" });
     // X-Internal-Api-Key, advertised only on the InternalService endpoints.
     options.AddInternalApiKeySecurity();
+    // Milestone 6b: describes the Idempotency-Key header on POST /v1/orders.
+    options.OperationFilter<IdempotencyKeyOperationFilter>();
     options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Type = SecuritySchemeType.Http,
@@ -188,6 +214,38 @@ app.UseExceptionHandler(exceptionHandlerApp =>
                     statusCode: StatusCodes.Status422UnprocessableEntity,
                     title: "Illegal order status transition.",
                     detail: transitionException.Message).ExecuteAsync(httpContext);
+                break;
+            // Milestone 6b: an order that can't be priced from Inventory.Api. Nothing was written.
+            case UnknownProductsException unknown:
+                await Results.Problem(
+                    statusCode: StatusCodes.Status422UnprocessableEntity,
+                    type: OrderProblemTypes.UnknownProduct,
+                    title: "Unknown product.",
+                    detail: string.Join(" ", unknown.Lines.Select(l => $"Line {l.Line} names product {l.ProductId}, which doesn't exist.")),
+                    extensions: new Dictionary<string, object?> { [OrderProblemExtensions.UnknownLines] = unknown.Lines }).ExecuteAsync(httpContext);
+                break;
+            case PriceChangedException changed:
+                await Results.Problem(
+                    statusCode: StatusCodes.Status409Conflict,
+                    type: OrderProblemTypes.PriceChanged,
+                    title: "Prices changed.",
+                    detail: "One or more lines don't have the current price. Nothing was placed: review the prices and send the order again.",
+                    extensions: new Dictionary<string, object?> { [OrderProblemExtensions.PriceChanges] = changed.Changes }).ExecuteAsync(httpContext);
+                break;
+            case IdempotencyKeyReusedException:
+                await Results.Problem(
+                    statusCode: StatusCodes.Status422UnprocessableEntity,
+                    type: OrderProblemTypes.IdempotencyKeyReused,
+                    title: "Idempotency-Key reused.",
+                    detail: "This client already used this Idempotency-Key for a different request. Nothing was placed: use a new key for a new order.").ExecuteAsync(httpContext);
+                break;
+            case PricingUnavailableException:
+                httpContext.Response.Headers.RetryAfter = "5";
+                await Results.Problem(
+                    statusCode: StatusCodes.Status503ServiceUnavailable,
+                    type: OrderProblemTypes.PricingUnavailable,
+                    title: "Prices can't be checked right now.",
+                    detail: "Nothing was placed. Try again shortly.").ExecuteAsync(httpContext);
                 break;
             case DbUpdateConcurrencyException:
                 await Results.Problem(

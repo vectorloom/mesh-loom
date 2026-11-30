@@ -333,12 +333,18 @@ services:
         condition: service_started
       eventgridemulator:
         condition: service_started
+      # Milestone 6b: every order is priced from Inventory.Api's product reads.
+      inventory-api:
+        condition: service_healthy
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Seq__ServerUrl: http://seq:5341
       # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: Orders.Api
+      InventoryApi__BaseUrl: http://inventory-api:8080
+      # Milestone 6b: how long POST /v1/orders remembers an Idempotency-Key (default 24 h).
+      Idempotency__KeyLifetime: ${ORDERS_IDEMPOTENCY_KEY_LIFETIME:-1.00:00:00}
       ConnectionStrings__OrdersDb: "Server=sqlserver,1433;Database=OrdersDb;User Id=orders_svc;Password=${ORDERS_SVC_PASSWORD:?ORDERS_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"

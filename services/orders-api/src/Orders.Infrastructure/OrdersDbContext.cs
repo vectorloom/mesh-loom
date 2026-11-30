@@ -15,9 +15,17 @@ namespace Orders.Infrastructure;
 /// </summary>
 public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbContext(options)
 {
+    /// <summary>The longest partner client id an order (or an idempotency key) can record.</summary>
+    public const int PartnerClientIdMaxLength = 200;
+
     public DbSet<Order> Orders => Set<Order>();
 
     public DbSet<EventGridOutboxMessage> EventGridOutboxMessages => Set<EventGridOutboxMessage>();
+
+    public const string IdempotencyKeysTable = "IdempotencyKeys";
+
+    /// <summary>Milestone 6b: POST /v1/orders' Idempotency-Key records.</summary>
+    public DbSet<Idempotency.IdempotencyRecord> IdempotencyKeys => Set<Idempotency.IdempotencyRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -34,6 +42,8 @@ public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbCont
             // Milestone 5: nullable, set as the order ships or ends Failed/Compensated.
             order.Property(o => o.TrackingNumber).HasMaxLength(64);
             order.Property(o => o.StatusReasonCode).HasMaxLength(64);
+            // Milestone 6b: the creating partner client; null for older orders.
+            order.Property(o => o.CreatedByClientId).HasMaxLength(PartnerClientIdMaxLength);
             order.Property(o => o.RowVersion).IsRowVersion();
             // The fraud check's "first order?" lookup and GET /v1/orders?customerId= (newest first).
             order.HasIndex(o => new { o.CustomerId, o.CreatedAt });
@@ -58,6 +68,22 @@ public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbCont
             message.Property(m => m.TraceParent).HasMaxLength(128);
             message.Property(m => m.PayloadJson).IsRequired();
             message.HasIndex(m => m.DispatchedAtUtc);
+        });
+
+        modelBuilder.Entity<Idempotency.IdempotencyRecord>(record =>
+        {
+            record.ToTable(IdempotencyKeysTable);
+            // Keys are per client; the primary key is the unique constraint that picks one winner
+            // when duplicate requests race.
+            record.HasKey(k => new { k.ClientId, k.Key });
+            record.Property(k => k.ClientId).HasMaxLength(PartnerClientIdMaxLength);
+            // Binary collation: a key is an opaque, case-sensitive value ("abc" and "ABC" are two
+            // keys), whatever the database's default (case-insensitive) collation is.
+            record.Property(k => k.Key).HasMaxLength(Idempotency.IdempotencyRecord.MaxKeyLength).UseCollation("Latin1_General_100_BIN2");
+            record.Property(k => k.RequestHash).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+            record.Property(k => k.ResponseBody).IsRequired();
+            // For the cleanup sweep.
+            record.HasIndex(k => k.ExpiresAtUtc);
         });
 
         modelBuilder.AddInboxStateEntity();

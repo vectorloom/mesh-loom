@@ -27,7 +27,7 @@ public class OrderPlacedOutboxDeliveryTests(OrdersApiFixture fixture)
 
         var request = new CreateOrderRequest(
             $"customer-{Guid.NewGuid():N}",
-            [new CreateOrderLineItemRequest(Guid.NewGuid(), 3, 25.00m)],
+            [fixture.Inventory.Line(25.00m, 3)],
             TestOrderData.PaymentMethodToken,
             TestOrderData.Shipping);
 

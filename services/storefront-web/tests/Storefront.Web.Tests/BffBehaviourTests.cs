@@ -61,6 +61,7 @@ public sealed class BffBehaviourTests(StorefrontFactory factory) : IClassFixture
             using var browser = factory.Browser();
             await browser.RegisterAsync();
             await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+            await browser.OpenCheckoutAsync();
 
             var response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", new ShippingForm("A", "B")));
 
@@ -194,6 +195,7 @@ public sealed class BffBehaviourTests(StorefrontFactory factory) : IClassFixture
         var customerId = await factory.UserIdAsync(await browser.RegisterAsync());
         var order = factory.Orders.AddOrder(customerId);
         await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        await browser.OpenCheckoutAsync();
 
         var everything = string.Join(
             "\n",

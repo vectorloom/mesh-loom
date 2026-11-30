@@ -60,8 +60,8 @@ public class ReviewOrderTests(OrdersApiFixture fixture)
 
         await using var transaction = await db.Database.BeginTransactionAsync();
 
-        var approved = await mediator.Send(new CreateOrderCommand(Request(NewCustomer())));
-        var rejected = await mediator.Send(new CreateOrderCommand(Request(NewCustomer())));
+        var approved = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer())))).Order;
+        var rejected = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer())))).Order;
         Assert.Equal("PendingReview", approved.Status);
         Assert.Equal("PendingReview", rejected.Status);
 
@@ -176,9 +176,9 @@ public class ReviewOrderTests(OrdersApiFixture fixture)
 
     private static string NewCustomer() => $"review-{Guid.NewGuid():N}";
 
-    private static CreateOrderRequest Request(string customerId) => new(
+    private CreateOrderRequest Request(string customerId) => new(
         customerId,
-        [new CreateOrderLineItemRequest(Guid.NewGuid(), 1, HighValue)],
+        [fixture.Inventory.Line(HighValue, 1)],
         TestOrderData.PaymentMethodToken,
         TestOrderData.Shipping);
 }

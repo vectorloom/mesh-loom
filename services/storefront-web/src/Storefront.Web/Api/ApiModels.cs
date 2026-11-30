@@ -25,6 +25,9 @@ public sealed record CheckoutRequest(string? PaymentMethodToken, ShippingForm? S
 
 public sealed record CheckoutResult(Guid OrderId, string Status);
 
+/// <summary>Milestone 6b: one line whose price changed under a checkout (the 409 banner).</summary>
+public sealed record PriceChangeView(Guid ProductId, string Name, decimal OldPrice, decimal NewPrice);
+
 public sealed record OrderLineView(Guid ProductId, int Quantity, decimal UnitPrice, decimal LineTotal);
 
 /// <param name="Step">Position on the progress bar (0 to <see cref="Orders.OrderStatusText.Steps"/>).</param>

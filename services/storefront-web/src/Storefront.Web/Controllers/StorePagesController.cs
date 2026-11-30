@@ -18,6 +18,9 @@ public sealed class StorePagesController(OrdersApiClient orders, InventoryApiCli
     [HttpGet("/cart")]
     public IActionResult Cart() => View();
 
+    /// <summary>The page's Vue code loads GET /api/checkout/summary before it shows the form,
+    /// which takes the attempt's snapshot and Idempotency-Key (CheckoutService.OpenAsync), so the
+    /// POSTs of a double click find the same ones in the session.</summary>
     [Authorize]
     [HttpGet("/checkout")]
     public IActionResult Checkout() => View();
@@ -28,7 +31,9 @@ public sealed class StorePagesController(OrdersApiClient orders, InventoryApiCli
 
     /// <summary>
     /// The order status page. Ownership is checked here as well as in the API: another customer's
-    /// order is the same "not found" page as one that doesn't exist. Product names are looked up
+    /// order is the same "not found" page as one that doesn't exist. Per customer, so it stays
+    /// after Milestone 6b: Orders.Api's own check is per client, and every Storefront customer's
+    /// order belongs to the Storefront's one client (see OrdersApiController). Product names are looked up
     /// once, server-side, so the page's polling only needs the status.
     /// </summary>
     [Authorize]

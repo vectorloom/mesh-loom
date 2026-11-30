@@ -176,6 +176,9 @@ public class OrderTrackingAndReasonTests(OrdersApiFixture fixture)
             {
                 Id = orderId,
                 CustomerId = customerId ?? "tracking-test-customer",
+                // Milestone 6b: read back through the partner endpoints, which return only the
+                // creating client's orders.
+                CreatedByClientId = OrdersApiFixture.PartnerClientId,
                 Status = status,
                 CreatedAt = createdAt ?? DateTimeOffset.UtcNow,
             });

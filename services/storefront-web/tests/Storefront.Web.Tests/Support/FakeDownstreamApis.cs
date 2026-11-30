@@ -9,7 +9,8 @@ namespace Storefront.Web.Tests.Support;
 
 /// <summary>A request a fake API received, captured eagerly (the request is disposed).</summary>
 /// <param name="HeaderNames">Every request header's name (Milestone 6: the internal-key guard).</param>
-public sealed record SeenRequest(HttpMethod Method, string PathAndQuery, string? Authorization, string Body, IReadOnlyCollection<string>? HeaderNames = null);
+/// <param name="IdempotencyKey">The Idempotency-Key header's value, if any (Milestone 6b).</param>
+public sealed record SeenRequest(HttpMethod Method, string PathAndQuery, string? Authorization, string Body, IReadOnlyCollection<string>? HeaderNames = null, string? IdempotencyKey = null);
 
 /// <summary>Shared by both fakes: records requests and lets a test override any answer.</summary>
 public abstract class FakeApi : HttpMessageHandler
@@ -23,6 +24,10 @@ public abstract class FakeApi : HttpMessageHandler
 
     /// <summary>Delays every answer (for timeout tests).</summary>
     public TimeSpan Delay { get; set; }
+
+    /// <summary>Delays the answer to particular requests, instead of <see cref="Delay"/> when it
+    /// returns more than zero (Milestone 6b: one attempt timing out, then its retry).</summary>
+    public Func<SeenRequest, TimeSpan>? DelayFor { get; set; }
 
     public static HttpResponseMessage Json<T>(HttpStatusCode status, T body) => new(status) { Content = JsonContent.Create(body) };
 
@@ -46,12 +51,14 @@ public abstract class FakeApi : HttpMessageHandler
             request.RequestUri!.PathAndQuery,
             request.Headers.Authorization?.ToString(),
             request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken),
-            request.Headers.Select(h => h.Key).ToList());
+            request.Headers.Select(h => h.Key).ToList(),
+            request.Headers.TryGetValues("Idempotency-Key", out var keys) ? keys.Single() : null);
         _requests.Enqueue(seen);
 
-        if (Delay > TimeSpan.Zero)
+        var delay = DelayFor?.Invoke(seen) is { } specific && specific > TimeSpan.Zero ? specific : Delay;
+        if (delay > TimeSpan.Zero)
         {
-            await Task.Delay(Delay, cancellationToken);
+            await Task.Delay(delay, cancellationToken);
         }
 
         if (request.RequestUri.AbsolutePath == "/health")
@@ -126,8 +133,18 @@ public sealed class FakeOrdersApi : FakeApi
 
     public ConcurrentDictionary<Guid, OrderResponse> Orders { get; } = new();
 
-    /// <summary>The bodies POST /v1/orders received, deserialized.</summary>
+    /// <summary>The bodies POST /v1/orders received and placed, deserialized (a replayed
+    /// Idempotency-Key isn't placed again).</summary>
     public List<CreateOrderRequest> Placed { get; } = [];
+
+    /// <summary>Milestone 6b: the order each Idempotency-Key placed, replayed for a repeat, as
+    /// Orders.Api does.</summary>
+    public ConcurrentDictionary<string, OrderResponse> ByIdempotencyKey { get; } = new();
+
+    /// <summary>Milestone 6b: when set, POST /v1/orders checks every line against these products,
+    /// as Orders.Api checks against Inventory.Api: a different price is a 409 price-changed, an
+    /// unknown product a 422. Refusals aren't stored under the key.</summary>
+    public FakeInventoryApi? PriceSource { get; set; }
 
     public int TokensIssued => _tokensIssued;
 
@@ -169,22 +186,7 @@ public sealed class FakeOrdersApi : FakeApi
 
         if (path == "/v1/orders" && request.Method == HttpMethod.Post)
         {
-            var create = JsonSerializer.Deserialize<CreateOrderRequest>(request.Body, JsonSerializerOptions.Web)!;
-            lock (Placed)
-            {
-                Placed.Add(create);
-            }
-
-            var order = new OrderResponse(
-                Guid.NewGuid(),
-                create.CustomerId,
-                "Pending",
-                create.Items.Sum(i => i.UnitPrice * i.Quantity),
-                DateTimeOffset.UtcNow,
-                create.Items.Select(i => new OrderLineItemResponse(i.ProductId, i.Quantity, i.UnitPrice)).ToList(),
-                create.Shipping);
-            Orders[order.OrderId] = order;
-            return Json(HttpStatusCode.Created, order);
+            return PlaceOrReplay(request);
         }
 
         if (path == "/v1/orders" && request.Method == HttpMethod.Get)
@@ -204,5 +206,64 @@ public sealed class FakeOrdersApi : FakeApi
         }
 
         return new HttpResponseMessage(HttpStatusCode.NotFound);
+    }
+
+    /// <summary>POST /v1/orders: places the order, or replays the one its Idempotency-Key already
+    /// placed. Public so an override can place an order and then "lose" the response.</summary>
+    public HttpResponseMessage PlaceOrReplay(SeenRequest request)
+    {
+        var create = JsonSerializer.Deserialize<CreateOrderRequest>(request.Body, JsonSerializerOptions.Web)!;
+        lock (Placed)
+        {
+            if (request.IdempotencyKey is { } key && ByIdempotencyKey.TryGetValue(key, out var replayed))
+            {
+                var replay = Json(HttpStatusCode.Created, replayed);
+                replay.Headers.Add("Idempotent-Replayed", "true");
+                return replay;
+            }
+
+            if (PriceSource is { } prices)
+            {
+                if (create.Items.Any(i => !prices.Products.ContainsKey(i.ProductId)))
+                {
+                    return Problem(HttpStatusCode.UnprocessableEntity, "Unknown product.", "internal-detail");
+                }
+
+                var changed = create.Items
+                    .Select((item, line) => new PriceChange(line, item.ProductId, item.UnitPrice, prices.Products[item.ProductId].Price))
+                    .Where(c => c.SubmittedPrice != c.CurrentPrice)
+                    .ToList();
+                if (changed.Count > 0)
+                {
+                    var refused = Json(HttpStatusCode.Conflict, new Dictionary<string, object?>
+                    {
+                        ["type"] = OrderProblemTypes.PriceChanged,
+                        ["title"] = "Prices changed.",
+                        ["status"] = 409,
+                        ["detail"] = "internal-detail",
+                        [OrderProblemExtensions.PriceChanges] = changed,
+                    });
+                    refused.Content.Headers.ContentType = new("application/problem+json");
+                    return refused;
+                }
+            }
+
+            Placed.Add(create);
+            var order = new OrderResponse(
+                Guid.NewGuid(),
+                create.CustomerId,
+                "Pending",
+                create.Items.Sum(i => i.UnitPrice * i.Quantity),
+                DateTimeOffset.UtcNow,
+                create.Items.Select(i => new OrderLineItemResponse(i.ProductId, i.Quantity, i.UnitPrice)).ToList(),
+                create.Shipping);
+            Orders[order.OrderId] = order;
+            if (request.IdempotencyKey is { } newKey)
+            {
+                ByIdempotencyKey[newKey] = order;
+            }
+
+            return Json(HttpStatusCode.Created, order);
+        }
     }
 }
