@@ -16,7 +16,8 @@ namespace Storefront.Web.Errors;
 /// <item>The BFF's own rejections (<see cref="BffProblemException"/>): as raised.</item>
 /// <item>Downstream 400: 400, the fields it named mapped to the form's fields, with our own text.</item>
 /// <item>Downstream 404 / 409 / 422: the same status, our own text.</item>
-/// <item>Downstream 401/403 (the Storefront's token was refused), 5xx, unreachable, circuit open: 503.</item>
+/// <item>Downstream 429 (the gateway's rate limit, Milestone 7): 429 "we're busy", with its Retry-After.</item>
+/// <item>Downstream 401/403 (the Storefront's token was refused), 5xx (a gateway 504 included), unreachable, circuit open: 503.</item>
 /// <item>A downstream call that timed out: 504.</item>
 /// <item>Anything else: 500.</item>
 /// </list>
@@ -44,6 +45,12 @@ public sealed class BffExceptionHandler(ILogger<BffExceptionHandler> logger) : I
         }
 
         var problem = ToProblem(httpContext, exception);
+        if (exception is DownstreamApiException { StatusCode: HttpStatusCode.TooManyRequests } limited)
+        {
+            var seconds = Math.Max(1, (int)Math.Ceiling((limited.RetryAfter ?? TimeSpan.FromSeconds(1)).TotalSeconds));
+            httpContext.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         problem.Extensions["traceId"] = System.Diagnostics.Activity.Current?.Id ?? httpContext.TraceIdentifier;
 
         // Written directly, as its runtime type (so a validation problem keeps its "errors"),
@@ -111,6 +118,13 @@ public sealed class BffExceptionHandler(ILogger<BffExceptionHandler> logger) : I
 
             case HttpStatusCode.UnprocessableEntity:
                 return Problem(StatusCodes.Status422UnprocessableEntity, "We couldn't complete that request.");
+
+            case HttpStatusCode.TooManyRequests:
+                // The gateway's limit for the whole Storefront client. Nothing the customer did wrong,
+                // and nothing was placed under this attempt's key yet, so it is kept (CheckoutService):
+                // trying again uses the same Idempotency-Key.
+                logger.LogWarning("{Api} rate-limited the Storefront (429, Retry-After {RetryAfter}).", downstream.Api, downstream.RetryAfter);
+                return Problem(StatusCodes.Status429TooManyRequests, "We're busy right now. Please try again in a moment.");
 
             case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
                 // The customer can't fix this: the Storefront's own client credentials were refused.

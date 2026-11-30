@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Milestone 7: the local stand-in for Azure API Management in front of Orders.Api's partner
+       routes (docs/architecture.md section 19). TargetFramework, Nullable and the rest come from the
+       root Directory.Build.props. -->
+  <PropertyGroup>
+    <UserSecretsId>8f5b7c2e-4d1a-4b8e-9f63-2a7d0c4e9b15</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Yarp.ReverseProxy" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\shared-building-blocks\src\BuildingBlocks.Observability\BuildingBlocks.Observability.csproj" />
+    <!-- Only for the X-Internal-Api-Key header name the gateway strips from inbound requests. -->
+    <ProjectReference Include="..\..\..\shared-building-blocks\src\BuildingBlocks.ServiceAuth\BuildingBlocks.ServiceAuth.csproj" />
+  </ItemGroup>
+
+</Project>

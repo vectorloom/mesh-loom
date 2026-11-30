@@ -25,7 +25,7 @@ jobs:
   build-and-test:
     name: Build and test (unit + Testcontainers)
     runs-on: ubuntu-24.04
-    # A cold run pulls ~3 GB of images and runs 13 solutions; build-all.sh's own per-solution
+    # A cold run pulls ~3 GB of images and runs 14 solutions; build-all.sh's own per-solution
     # timeouts (20m) and hang dumps (10m) fire well before this.
     timeout-minutes: 90
     env:

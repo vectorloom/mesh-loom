@@ -27,8 +27,12 @@ public sealed class StorefrontHostingTests
     {
         var service = ComposeServiceBlock("storefront-web");
 
-        Assert.Matches(new Regex(@"orders-api:\s+condition: service_healthy"), service);
+        // Milestone 7: Orders.Api through the gateway; Inventory.Api reads stay direct.
+        Assert.Matches(new Regex(@"api-gateway:\s+condition: service_healthy"), service);
         Assert.Matches(new Regex(@"inventory-api:\s+condition: service_healthy"), service);
+        Assert.Contains("OrdersApi__BaseUrl: http://api-gateway:8080", service);
+        Assert.Contains("InventoryApi__BaseUrl: http://inventory-api:8080", service);
+        Assert.DoesNotContain("http://orders-api:8080", service);
         Assert.Contains("OrdersApi__ClientSecret: ${STOREFRONT_CLIENT_SECRET:?", service);
         Assert.Contains("Password=${STOREFRONT_SVC_PASSWORD:?", service);
         Assert.DoesNotContain("INTERNAL_API_KEY", service);

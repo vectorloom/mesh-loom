@@ -79,11 +79,73 @@ public sealed class DownstreamHttpPipelineTests
         Assert.Equal(2, stub.Requests.Count);
     }
 
+    /// <summary>Milestone 7: a 429 whose Retry-After fits the budget is retried after waiting for
+    /// it; a longer one comes straight back as the 429 (the Storefront's "we're busy").</summary>
+    [Fact]
+    public async Task MaxRetryAfter_RetriesA429WithinIt_AfterWaitingForRetryAfter()
+    {
+        var (client, stub) = Build(options => options.MaxRetryAfter = TimeSpan.FromSeconds(2));
+        stub.Respond = (_, call, _) => Task.FromResult(call == 1 ? TooManyRequests(TimeSpan.FromSeconds(1)) : new HttpResponseMessage(HttpStatusCode.Created));
+        var started = DateTime.UtcNow;
+
+        using var response = await client.Http.PostAsync("v1/things", new StringContent("{}"));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(2, stub.Requests.Count);
+        Assert.True(DateTime.UtcNow - started >= TimeSpan.FromSeconds(0.9), "The retry didn't wait for Retry-After.");
+    }
+
+    [Fact]
+    public async Task MaxRetryAfter_ReturnsA429BeyondIt_WithoutRetrying()
+    {
+        var (client, stub) = Build(options => options.MaxRetryAfter = TimeSpan.FromSeconds(2));
+        stub.Respond = (_, _, _) => Task.FromResult(TooManyRequests(TimeSpan.FromSeconds(30)));
+
+        using var response = await client.Http.PostAsync("v1/things", new StringContent("{}"));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Single(stub.Requests);
+        Assert.Equal(TimeSpan.FromSeconds(30), response.Headers.RetryAfter?.Delta);
+    }
+
+    [Fact]
+    public async Task MaxRetryAfter_LeavesOtherTransientFailuresAlone()
+    {
+        var (client, stub) = Build(options => options.MaxRetryAfter = TimeSpan.FromSeconds(2));
+        stub.Respond = (_, call, _) => Task.FromResult(new HttpResponseMessage(call == 1 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK));
+
+        using var response = await client.Http.GetAsync("v1/things");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, stub.Requests.Count);
+    }
+
+    [Fact]
+    public async Task ResilienceOverridesKey_OverlaysTheSharedSection_ForThisClientOnly()
+    {
+        var (client, stub) = Build(options => options.ResilienceOverridesKey = "Things:Resilience");
+        stub.Respond = (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+
+        using var response = await client.Http.GetAsync("v1/things");
+
+        // Things:Resilience:Retry:MaxRetryAttempts = 4 over the shared 2; the shared delay and
+        // backoff still apply (the run stays fast).
+        Assert.Equal(5, stub.Requests.Count);
+    }
+
+    private static HttpResponseMessage TooManyRequests(TimeSpan retryAfter)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(retryAfter);
+        return response;
+    }
+
     private static (PipelineClient Client, StubApiHandler Stub) Build(Action<DownstreamApiClientOptions>? configure = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["Things:Resilience:Retry:MaxRetryAttempts"] = "4",
                 ["Things:BaseUrl"] = "http://things.test",
                 ["InternalAuth:ApiKey"] = ApiKey,
                 ["DownstreamHttp:Resilience:Retry:MaxRetryAttempts"] = "2",

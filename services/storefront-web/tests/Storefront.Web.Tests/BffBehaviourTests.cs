@@ -219,7 +219,7 @@ public sealed class BffBehaviourTests(StorefrontFactory factory) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync("/health")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync("/health/ready")).StatusCode);
 
-        factory.Orders.Override = r => r.PathAndQuery == "/health" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
+        factory.Orders.Override = r => r.PathAndQuery == "/health/ready" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
         try
         {
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await browser.Http.GetAsync("/health/ready")).StatusCode);
@@ -229,6 +229,32 @@ public sealed class BffBehaviourTests(StorefrontFactory factory) : IClassFixture
         {
             factory.Orders.Override = null;
         }
+    }
+
+    /// <summary>Milestone 7: OrdersApi:BaseUrl is the gateway, and the Storefront's readiness asks for
+    /// its /health/ready (Orders.Api reachable), not its liveness. Gateway ready -> ready; the gateway
+    /// alive but not ready (Orders.Api down) -> the Storefront is not ready either.</summary>
+    [Fact]
+    public async Task Readiness_FollowsTheGatewaysReadiness_NotItsLiveness()
+    {
+        using var browser = factory.Browser();
+        var before = factory.Orders.Requests.Count;
+
+        Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync("/health/ready")).StatusCode);
+        Assert.Contains(factory.Orders.Requests.Skip(before), r => r.PathAndQuery == "/health/ready");
+        Assert.DoesNotContain(factory.Orders.Requests.Skip(before), r => r.PathAndQuery == "/health");
+
+        factory.Orders.Override = r => r.PathAndQuery == "/health/ready" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
+        try
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await browser.Http.GetAsync("/health/ready")).StatusCode);
+        }
+        finally
+        {
+            factory.Orders.Override = null;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync("/health/ready")).StatusCode);
     }
 
     [Theory]

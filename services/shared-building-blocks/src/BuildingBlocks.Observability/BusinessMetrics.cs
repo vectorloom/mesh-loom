@@ -6,7 +6,7 @@ namespace BuildingBlocks.Observability;
 /// The business meters (Milestone 6), defined once here and recorded where each event happens.
 /// The meter is "MeshLoom.Business", which every host's meter provider listens to ("MeshLoom.*").
 /// <list type="table">
-/// <item><term>orders.placed</term><description>{order}, tag requires_review. Orders.Api, when an order is persisted.</description></item>
+/// <item><term>orders.placed</term><description>{order}, tags requires_review and (Milestone 7) fraud_check (enabled, disabled or missing: the FraudCheck flag's state for that order). Orders.Api, when an order is persisted.</description></item>
 /// <item><term>saga.completed</term><description>{saga}, tag status (Completed, Compensated or Failed). The orchestrator's final status update activity.</description></item>
 /// <item><term>saga.duration</term><description>seconds from the saga's start to its final status, tag status. Same place.</description></item>
 /// <item><term>saga.step_timeouts</term><description>{timeout}, tag step (inventory, payment, shipment). Recorded with the final status of a saga that gave up waiting on a step.</description></item>
@@ -29,6 +29,7 @@ public static class BusinessMetrics
     public const string MessagesDeadLetteredName = "messages.dead_lettered";
 
     public const string RequiresReviewTag = "requires_review";
+    public const string FraudCheckTag = "fraud_check";
     public const string StatusTag = "status";
     public const string StepTag = "step";
     public const string QueueTag = "queue";
@@ -45,8 +46,17 @@ public static class BusinessMetrics
     private static readonly Counter<long> SagaCompensationFailures = Meter.CreateCounter<long>(SagaCompensationFailuresName, "{saga}", "Sagas left Failed because a compensation didn't complete.");
     private static readonly Counter<long> MessagesDeadLettered = Meter.CreateCounter<long>(MessagesDeadLetteredName, "{message}", "Messages a worker moved to its dead-letter queue.");
 
-    public static void OrderPlaced(bool requiresReview) =>
-        OrdersPlaced.Add(1, new KeyValuePair<string, object?>(RequiresReviewTag, requiresReview));
+    /// <summary>The fraud_check tag's values (Milestone 7): whether the FraudCheck flag was on, off,
+    /// or not defined (which runs the rule: the flag fails closed).</summary>
+    public const string FraudCheckEnabled = "enabled";
+    public const string FraudCheckDisabled = "disabled";
+    public const string FraudCheckMissing = "missing";
+
+    public static void OrderPlaced(bool requiresReview, string fraudCheck) =>
+        OrdersPlaced.Add(
+            1,
+            new KeyValuePair<string, object?>(RequiresReviewTag, requiresReview),
+            new KeyValuePair<string, object?>(FraudCheckTag, fraudCheck));
 
     /// <summary>A saga's final status, with how long it took when the start is known. Statuses
     /// outside <see cref="TerminalStatuses"/> are ignored, so a caller can pass every status.</summary>

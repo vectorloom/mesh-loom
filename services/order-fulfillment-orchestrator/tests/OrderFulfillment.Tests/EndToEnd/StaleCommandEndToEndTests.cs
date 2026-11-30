@@ -64,10 +64,13 @@ public sealed class ShortTimeoutOrchestratorFixture : IAsyncLifetime
 /// resubmits the command the way the DLQ runbook does (same body and application properties).
 /// The worker consumes it, the API answers with the compensation's tombstone, and nothing is
 /// reserved or charged.
+/// The tests never read <see cref="ShortTimeoutOrchestratorFixture"/>; they need only its side
+/// effects. xUnit creates (and disposes) a fixture for every <c>IClassFixture&lt;T&gt;</c> a class
+/// implements, whether or not the constructor asks for it, so there is no constructor parameter.
 /// </summary>
 [Collection(EndToEndCollection.Name)]
 [Trait("Category", "E2E")]
-public sealed class StaleCommandEndToEndTests(ShortTimeoutOrchestratorFixture _) : IClassFixture<ShortTimeoutOrchestratorFixture>, IDisposable
+public sealed class StaleCommandEndToEndTests : IClassFixture<ShortTimeoutOrchestratorFixture>, IDisposable
 {
     private const string ServiceBusConnection = "Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true";
     private const int ApprovedCharge = 0;

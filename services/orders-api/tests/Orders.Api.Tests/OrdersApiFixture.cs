@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Orders.Api.Pricing;
 using Orders.Infrastructure;
+using Serilog.Core;
 using Testcontainers.MsSql;
 using Testcontainers.ServiceBus;
 
@@ -89,6 +90,9 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
     /// from. Register a test's products here (<see cref="FakeInventoryApi.Line"/>).</summary>
     public FakeInventoryApi Inventory { get; } = new();
 
+    /// <summary>Milestone 7: every Serilog event the host writes (the FraudCheck flag's log lines).</summary>
+    public LogEventCapture Logs { get; } = new();
+
     /// <summary>The namespace topic Orders.Api publishes to, with the same two subscriptions as
     /// infra/eventgrid-config: a pull (queue) subscription, as Workers.Notification consumes it,
     /// and a push subscription to <see cref="WebhookReceiver"/>, standing in for analytics.</summary>
@@ -141,7 +145,24 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
             });
         });
         builder.ConfigureTestServices(services =>
-            services.AddHttpClient<InventoryApiClient>().ConfigurePrimaryHttpMessageHandler(() => Inventory));
+        {
+            services.AddHttpClient<InventoryApiClient>().ConfigurePrimaryHttpMessageHandler(() => Inventory);
+            services.AddSingleton<ILogEventSink>(Logs);
+        });
+    }
+
+    /// <summary>
+    /// Milestone 7: changes one configuration value of the RUNNING host and raises its reload
+    /// token, as an appsettings edit or an Azure App Configuration refresh would. Set on every
+    /// provider; the test's in-memory one is last, so it wins over appsettings.json even after the
+    /// JSON file is re-read. Restore the original value when done: the host is shared by the
+    /// collection (whose tests run one at a time).
+    /// </summary>
+    public void SetConfiguration(string key, string? value)
+    {
+        var configuration = (IConfigurationRoot)Services.GetRequiredService<IConfiguration>();
+        configuration[key] = value;
+        configuration.Reload();
     }
 
     /// <summary>Runs <paramref name="action"/> against a fresh, DI-resolved DbContext scoped to

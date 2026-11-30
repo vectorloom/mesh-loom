@@ -24,7 +24,8 @@ public class ProductBatchTests(InventoryApiFixture fixture)
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var products = await response.Content.ReadFromJsonAsync<List<ProductResponse>>();
-        Assert.Equal(new[] { first, second }.Order(), products!.Select(p => p.Id).Order());
+        Assert.NotNull(products);
+        Assert.Equal(new[] { first, second }.Order(), products.Select(p => p.Id).Order());
         Assert.Equal(12.50m, products.Single(p => p.Id == first).Price);
         Assert.Equal(99.99m, products.Single(p => p.Id == second).Price);
     }

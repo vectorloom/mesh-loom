@@ -345,6 +345,11 @@ services:
       InventoryApi__BaseUrl: http://inventory-api:8080
       # Milestone 6b: how long POST /v1/orders remembers an Idempotency-Key (default 24 h).
       Idempotency__KeyLifetime: ${ORDERS_IDEMPOTENCY_KEY_LIFETIME:-1.00:00:00}
+      # Milestone 7: the fraud-check rule's feature flag (default on). Only an explicit false turns
+      # the rule off; a missing flag keeps it on (docs/architecture.md section 19). Read per order,
+      # but an environment variable only changes when the container is recreated:
+      #   ORDERS_FRAUD_CHECK=false docker compose -f infra/docker-compose.yml up -d orders-api
+      FeatureManagement__FraudCheck: ${ORDERS_FRAUD_CHECK:-true}
       ConnectionStrings__OrdersDb: "Server=sqlserver,1433;Database=OrdersDb;User Id=orders_svc;Password=${ORDERS_SVC_PASSWORD:?ORDERS_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
@@ -361,6 +366,44 @@ services:
       PartnerAuth__Clients__storefront-web: ${STOREFRONT_CLIENT_SECRET:?STOREFRONT_CLIENT_SECRET is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5106:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # --- Integration layer edge (Milestone 7): the local stand-in for Azure API Management ---
+  # YARP in front of Orders.Api's partner routes: validates the partner JWT (Orders.Api's signing key,
+  # no new secret), rate-limits per client_id, blocks /v1/internal/** and proxies the rest. The
+  # Storefront reaches Orders.Api through it. Orders.Api keeps its own published port (5106) for the
+  # tests, E2E and Swagger; in Azure only APIM would be public (docs/architecture.md section 19).
+  api-gateway:
+    build:
+      context: ..
+      dockerfile: services/api-gateway/Dockerfile
+    container_name: mesh-loom-api-gateway
+    depends_on:
+      orders-api:
+        condition: service_healthy
+      seq:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+      # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: Gateway
+      # A public edge, like the Storefront: continuing a caller's traceparent is fine locally (the E2E
+      # tests send one); an internet-facing gateway sets this to false (section 16).
+      Observability__AcceptIncomingTraceContext: "true"
+      ReverseProxy__Clusters__orders-api__Destinations__primary__Address: http://orders-api:8080
+      # Requests per minute for each partner client (storefront-web has its own, higher limit in
+      # appsettings.json). Lower it to see a 429 (docs/architecture.md section 10).
+      Gateway__RateLimiting__PerClient__PermitLimit: ${GATEWAY_PARTNER_PERMIT_LIMIT:-120}
+      PartnerAuth__SigningKey: ${ORDERS_PARTNER_SIGNING_KEY:?ORDERS_PARTNER_SIGNING_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
+    ports:
+      - "5100:8080"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
       interval: 15s
@@ -599,7 +642,8 @@ services:
     depends_on:
       sql-init:
         condition: service_completed_successfully
-      orders-api:
+      # Milestone 7: Orders.Api through the gateway (which itself waits for orders-api).
+      api-gateway:
         condition: service_healthy
       inventory-api:
         condition: service_healthy
@@ -617,7 +661,9 @@ services:
       Observability__AcceptIncomingTraceContext: "true"
       ConnectionStrings__StorefrontIdentity: "Server=sqlserver,1433;Database=StorefrontIdentity;User Id=storefront_svc;Password=${STOREFRONT_SVC_PASSWORD:?STOREFRONT_SVC_PASSWORD is not set - copy infra/.env.example to infra/.env and fill it in};TrustServerCertificate=True"
       InventoryApi__BaseUrl: http://inventory-api:8080
-      OrdersApi__BaseUrl: http://orders-api:8080
+      # Milestone 7: the gateway, not Orders.Api: its token and order calls go through the edge, with
+      # the storefront-web client's own (higher) rate limit. Inventory.Api reads stay direct.
+      OrdersApi__BaseUrl: http://api-gateway:8080
       OrdersApi__ClientSecret: ${STOREFRONT_CLIENT_SECRET:?STOREFRONT_CLIENT_SECRET is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5112:8080"
