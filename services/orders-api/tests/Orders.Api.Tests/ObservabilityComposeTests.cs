@@ -22,7 +22,7 @@ public class ObservabilityComposeTests
         Assert.DoesNotContain("SEQ_FIRSTRUN_ADMINPASSWORD:", seq);
     }
 
-    /// <summary>All thirteen .NET hosts (the gateway since Milestone 7), with the service name each
+    /// <summary>All fourteen .NET hosts (the gateway since Milestone 7, Workers.Erp since 7b), with the service name each
     /// passes to AddObservability.</summary>
     public static TheoryData<string, string> DotNetServices => new()
     {
@@ -36,6 +36,7 @@ public class ObservabilityComposeTests
         { "workers-payment", "Workers.Payment" },
         { "workers-shipping", "Workers.Shipping" },
         { "workers-notification", "Workers.Notification" },
+        { "workers-erp", "Workers.Erp" },
         { "order-fulfillment-orchestrator", "OrderFulfillment.Orchestrator" },
         { "storefront-web", "Storefront.Web" },
         { "api-gateway", "Gateway" },

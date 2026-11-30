@@ -527,6 +527,41 @@ services:
       retries: 5
       start_period: 30s
 
+  # --- Processing layer (Milestone 7b) ---
+  # The ERP anti-corruption layer: consumes SubmitOrderToErp from erp-queue (sent by the saga after
+  # an order is Completed), maps it to LegacyErp.Adapter's old-style record and POSTs it. No reply.
+  workers-erp:
+    build:
+      context: ..
+      dockerfile: services/workers-erp/Dockerfile
+    container_name: mesh-loom-workers-erp
+    depends_on:
+      # No healthcheck possible on the emulator image (see servicebus-emulator above).
+      servicebus-emulator:
+        condition: service_started
+      legacy-erp-adapter:
+        condition: service_healthy
+      seq:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Seq__ServerUrl: http://seq:5341
+      # Traces, metrics and logs over OTLP to the collector, as this service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: Workers.Erp
+      ServiceBus__ConnectionString: "Endpoint=sb://servicebus-emulator;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      ServiceBus__AdminConnectionString: "Endpoint=sb://servicebus-emulator:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+      LegacyErp__BaseUrl: http://legacy-erp-adapter:8080
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
+    ports:
+      - "5113:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
   # --- Processing layer (Milestone 3e) ---
   # Pulls OrderPlaced notifications from the order-events namespace topic's "notifications" queue
   # subscription and "sends" the customer notification (a structured CustomerNotified log entry;
