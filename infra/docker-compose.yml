@@ -261,6 +261,8 @@ services:
       # Milestone 6: traces, metrics and logs over OTLP to the collector, as this service.
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: LegacyErp.Adapter
+      # Milestone 7b: both ERP endpoints require X-Internal-Api-Key (Workers.Erp sends it).
+      InternalAuth__ApiKey: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is not set - copy infra/.env.example to infra/.env and fill it in}
     ports:
       - "5103:8080"
     healthcheck:

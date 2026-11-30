@@ -10,7 +10,7 @@ The details the [README](../README.md) leaves out: every local endpoint, every s
 | **Storefront** | http://localhost:5112 | Register, browse, cart, checkout, order status. Calls Orders.Api through the gateway |
 | Inventory.Api | http://localhost:5101 | `/swagger` |
 | Shipping.Api | http://localhost:5102 | `/swagger` |
-| LegacyErp.Adapter | http://localhost:5103 | `/swagger` |
+| LegacyErp.Adapter | http://localhost:5103 | `/swagger`. Since Milestone 7b both endpoints need the internal key; `GET /erp/OrderRecords/<OrderId>` shows what the ERP holds for an order |
 | FakePaymentGateway | http://localhost:5104 | `/swagger`; declines any amount over 5000 |
 | FakeShippingCarrier | http://localhost:5105 | `/swagger` |
 | Orders.Api | http://localhost:5106 | `/swagger`. Published locally for tests, E2E and Swagger; in Azure only API Management would be public |
@@ -19,7 +19,7 @@ The details the [README](../README.md) leaves out: every local endpoint, every s
 | Seq | http://localhost:8080 | Sign in as `admin` with `SEQ_ADMIN_PASSWORD`: every service's logs and every trace's spans |
 | Aspire dashboard | http://localhost:18888 | No sign-in locally: Traces, Structured logs, Metrics |
 | OpenTelemetry Collector | gRPC http://localhost:4317, HTTP http://localhost:4318 | For a `dotnet run` outside compose: `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317` |
-| Service Bus emulator | `Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true` | Queues only ([ADR 0025](adr/0025-service-bus-emulator-as-tested.md)) |
+| Service Bus emulator | `Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true` | Queues only ([ADR 0025](adr/0025-service-bus-emulator-as-tested.md)), declared in `infra/servicebus-config/Config.json` and read **only at startup**: after a change (Milestone 7b added `erp-queue`), restart it, `docker compose -f infra/docker-compose.yml restart servicebus-emulator`, or the new queue doesn't exist |
 | Event Grid emulator | http://localhost:6500 | Namespace topic `order-events`; any `AzureKeyCredential`; in memory only ([ADR 0026](adr/0026-event-grid-emulator-as-tested.md)) |
 | Analytics sink | http://localhost:6501 | Stands in for Event Hubs; `docker logs mesh-loom-analytics-sink` |
 | Azurite | http://localhost:10000-10002 | The saga's task hub; account `devstoreaccount1` |
@@ -32,7 +32,7 @@ For a local `dotnet run` of one service, set its values with user-secrets (`--pr
 
 | `infra/.env` | Used by | user-secrets for `dotnet run` |
 |---|---|---|
-| `INTERNAL_API_KEY` | Orders.Api, Inventory.Api, Shipping.Api, FakePaymentGateway, FakeShippingCarrier validate it; the workers and the orchestrator send it | `InternalAuth:ApiKey`, the same value in every service |
+| `INTERNAL_API_KEY` | Orders.Api, Inventory.Api, Shipping.Api, FakePaymentGateway, FakeShippingCarrier and (Milestone 7b) LegacyErp.Adapter validate it; the workers and the orchestrator send it | `InternalAuth:ApiKey`, the same value in every service |
 | `SEQ_ADMIN_PASSWORD` | Seq's `admin`, applied as a first-run hash on an empty `seq-data` volume only | not used |
 | `MSSQL_SA_PASSWORD` | SQL Server `sa`: the `sql-init` job and the Service Bus emulator's database | not used |
 | `ORDERS_SVC_PASSWORD` | Orders.Api (`orders_svc`) | `ConnectionStrings:OrdersDb` = `Server=localhost,1433;Database=OrdersDb;User Id=orders_svc;Password=<value>;TrustServerCertificate=True` |
@@ -49,7 +49,7 @@ The SQL logins are created once, when the SQL Server volume is first initialized
 
 ## The internal key
 
-The endpoints the Processing-layer workers and the saga call require `X-Internal-Api-Key` and return `401` without it: `POST /v1/reservations` (and its release and lookup), `POST /v1/shipments` (and cancel, carrier details), `POST /v1/charges` (and refund, lookup), `POST /v1/carrier/shipments`, and Orders.Api's `/v1/internal/orders/{id}/status`, `/payment-method`, `/approve` and `/reject`. Read endpoints such as `GET /v1/products` stay open. In each Swagger UI, **Authorize → InternalApiKey** sends it on exactly those endpoints. Through the gateway, `/v1/internal/*` is always a `404`, key or not.
+The endpoints the Processing-layer workers and the saga call require `X-Internal-Api-Key` and return `401` without it: `POST /v1/reservations` (and its release and lookup), `POST /v1/shipments` (and cancel, carrier details), `POST /v1/charges` (and refund, lookup), `POST /v1/carrier/shipments`, LegacyErp.Adapter's `POST /erp/SubmitOrderRecord` and `GET /erp/OrderRecords/{ORDR_ID}` (Milestone 7b), and Orders.Api's `/v1/internal/orders/{id}/status`, `/payment-method`, `/approve` and `/reject`. Read endpoints such as `GET /v1/products` stay open. In each Swagger UI, **Authorize → InternalApiKey** sends it on exactly those endpoints. Through the gateway, `/v1/internal/*` is always a `404`, key or not.
 
 ## Placing orders as a partner
 
