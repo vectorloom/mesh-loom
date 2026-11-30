@@ -5,4 +5,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
+
+  <!-- Milestone 7: every project, tests included, builds warning-free, so a new warning fails the
+       build where it was introduced instead of piling up (docs/architecture.md section 19).
+       A targeted suppression needs a comment saying why, next to it; no blanket NoWarn.
+       Guarded by WarningsAsErrorsGuardTests (Orders.Api.Tests, next to the image-pin guards). -->
+  <PropertyGroup>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- NuGet vulnerability audit (NU1901-NU1904 = low, moderate, high, critical advisory) stays a
+         warning: an advisory published today against a package we already use would otherwise turn
+         every unrelated pull request red until someone updates it. Renovate and Dependabot handle
+         advisories; build-all.sh and CI still print the warning. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+  </PropertyGroup>
 </Project>
