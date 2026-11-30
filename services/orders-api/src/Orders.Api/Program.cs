@@ -17,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Orders.Api.Auth;
+using Orders.Api.FeatureFlags;
 using Orders.Api.Idempotency;
 using Orders.Api.Orders;
 using Orders.Api.Pricing;
@@ -25,6 +26,7 @@ using Orders.Contracts;
 using Orders.Domain;
 using Orders.Infrastructure;
 using Orders.Infrastructure.Outbox;
+using Microsoft.FeatureManagement;
 using Processing.Rules;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -45,6 +47,14 @@ builder.Services.AddValidatorsFromAssemblyContaining<CreateOrderCommandValidator
 // First-order high-value review rule (FraudCheck:HighValueThreshold), applied when an order is
 // placed -- see CreateOrderCommandHandler.
 builder.Services.AddFraudChecks(builder.Configuration);
+
+// Milestone 7: the rule above sits behind the FraudCheck feature flag (FeatureManagement:FraudCheck in
+// appsettings.json; FeatureManagement__FraudCheck in compose; Azure App Configuration in Azure),
+// evaluated on every order and failing closed: a missing flag runs the rule (FraudCheckToggle,
+// docs/architecture.md section 19).
+builder.Services.AddFeatureManagement();
+builder.Services.AddSingleton<FraudCheckToggle>();
+builder.Services.AddSingleton<IFraudCheckToggle>(sp => sp.GetRequiredService<FraudCheckToggle>());
 
 // Milestone 6b: current prices for CreateOrderCommandHandler, from Inventory.Api's open product
 // reads (GET /v1/products/batch). The shared downstream pipeline (timeouts, retries, breaker from
@@ -193,6 +203,10 @@ if (string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("OrdersDb"))
 // Milestone 5: the partner token signing key and every client secret are secrets too, so nothing
 // is committed and there are no defaults (README, "Required secrets").
 PartnerAuthOptions.ThrowIfNotConfigured(app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<PartnerAuthOptions>>().Value);
+
+// Milestone 7: the FraudCheck flag's state, once (a missing flag also logs FraudCheckFlagMissing).
+// Only a record of the start: every order reads the flag again.
+await app.Services.GetRequiredService<FraudCheckToggle>().LogStartupStateAsync();
 
 app.UseExceptionHandler(exceptionHandlerApp =>
 {

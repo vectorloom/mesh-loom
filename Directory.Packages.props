@@ -53,6 +53,9 @@
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
+    <!-- Milestone 7: the FraudCheck feature flag in Orders.Api, evaluated per request (FraudCheckToggle;
+         docs/architecture.md section 19). Azure App Configuration plugs in as a configuration provider. -->
+    <PackageVersion Include="Microsoft.FeatureManagement.AspNetCore" Version="4.8.0" />
     <!-- Standard resilience pipeline (retry + circuit breaker + per-attempt and total timeouts) for
          the workers' outbound HttpClients, built on Polly v8 (Polly.Core). The workers use this
          rather than hand-wiring Polly or the v7-era Polly.Extensions.Http pinned below. -->

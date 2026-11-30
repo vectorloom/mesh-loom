@@ -144,7 +144,7 @@ public sealed class TelemetryHygieneTests
         meters.SetMeasurementEventCallback<double>((_, _, tags, _) => { lock (tagValues) { tagValues.AddRange(tags.ToArray().Select(t => $"{t.Key}={t.Value}")); } });
         meters.Start();
 
-        BusinessMetrics.OrderPlaced(requiresReview: false);
+        BusinessMetrics.OrderPlaced(requiresReview: false, BusinessMetrics.FraudCheckEnabled);
         BusinessMetrics.SagaFinished("Completed", TimeSpan.FromSeconds(3));
         BusinessMetrics.SagaStepTimedOut("payment");
         BusinessMetrics.SagaCompensationFailed();
@@ -153,7 +153,7 @@ public sealed class TelemetryHygieneTests
         lock (tagValues)
         {
             Assert.NotEmpty(tagValues);
-            Assert.All(tagValues, tag => Assert.Matches(@"^(requires_review=(True|False)|status=(Completed|Compensated|Failed)|step=(inventory|payment|shipment)|queue=[a-z-]+|health\.check\.(name|status)=.*)$", tag));
+            Assert.All(tagValues, tag => Assert.Matches(@"^(requires_review=(True|False)|fraud_check=(enabled|disabled|missing)|status=(Completed|Compensated|Failed)|step=(inventory|payment|shipment)|queue=[a-z-]+|health\.check\.(name|status)=.*)$", tag));
         }
     }
 

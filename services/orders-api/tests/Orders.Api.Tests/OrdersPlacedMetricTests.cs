@@ -7,7 +7,8 @@ using Orders.Contracts;
 namespace Orders.Api.Tests;
 
 /// <summary>orders.placed (Milestone 6): one per accepted order, tagged with whether the fraud
-/// check held it for review, and nothing for a request that is rejected.</summary>
+/// check held it for review (and, since Milestone 7, the FraudCheck flag's state: enabled by
+/// default), and nothing for a request that is rejected.</summary>
 [Collection(OrdersApiCollection.Name)]
 public class OrdersPlacedMetricTests(OrdersApiFixture fixture)
 {
@@ -25,8 +26,8 @@ public class OrdersPlacedMetricTests(OrdersApiFixture fixture)
         Assert.Equal("PendingReview", (await flagged.Content.ReadFromJsonAsync<OrderResponse>())!.Status);
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         var placed = metrics.Measurements.Where(m => m.Name == BusinessMetrics.OrdersPlacedName).ToList();
-        Assert.Contains((BusinessMetrics.OrdersPlacedName, 1.0, "requires_review=False"), placed);
-        Assert.Contains((BusinessMetrics.OrdersPlacedName, 1.0, "requires_review=True"), placed);
+        Assert.Contains((BusinessMetrics.OrdersPlacedName, 1.0, "requires_review=False,fraud_check=enabled"), placed);
+        Assert.Contains((BusinessMetrics.OrdersPlacedName, 1.0, "requires_review=True,fraud_check=enabled"), placed);
         Assert.Equal(2, placed.Count);
     }
 
