@@ -26,7 +26,7 @@ The details the [README](../README.md) leaves out: every local endpoint, every s
 
 ## Required secrets
 
-No secret values are committed. Compose reads them from `infra/.env` (copy `infra/.env.example`, which explains each) and refuses to start without one; every service fails fast at startup, naming the fix, if its own is missing. Generate keys and secrets with `openssl rand -hex 32`. Values must not contain `'` or `;`.
+No secret values are committed. Compose reads them from `infra/.env` (copy `infra/.env.example`, which explains each) and refuses to start without one; every service fails fast at startup, naming the fix, if its own is missing. Generate keys and client secrets with `openssl rand -hex 32`. **SQL passwords need more:** SQL Server's policy wants three of uppercase, lowercase, digits and symbols, and a hex-only `MSSQL_SA_PASSWORD` stops SQL Server from starting (checked on the pinned image), so generate each `*_PASSWORD` with `echo "$(openssl rand -base64 24)Aa1_"`. Values must not contain `'` or `;`.
 
 For a local `dotnet run` of one service, set its values with user-secrets (`--project services/<service>/src/<Project>`); the SQL passwords are the ones in your `infra/.env` (the compose SQL Server listens on `localhost:1433`).
 

@@ -14,8 +14,14 @@ A layered, event-driven order-processing system in .NET 10, built to show how th
 | **Messaging** | Service Bus queues for work (MassTransit 8), an Event Grid namespace topic for notifications | Service Bus, Event Grid, Event Hubs |
 | **Orchestration** | Order Fulfillment saga on Durable Functions: commands to workers, replies, timeouts, compensation with tombstones | Azure Functions + Durable |
 | **Processing** | Four workers (inventory, payment, shipping, notification); the fraud rule behind a fail-closed feature flag | Container Apps, App Configuration |
-| **Enterprise systems** | Inventory.Api, Shipping.Api, a legacy ERP adapter, fake payment gateway and carrier, each with its own SQL Server database | Azure SQL, third-party APIs |
+| **Enterprise systems** | Inventory.Api and Shipping.Api (each with its own SQL Server database), a legacy ERP adapter (not wired in yet), a fake payment gateway and carrier | Azure SQL, third-party APIs |
 | **Observability** | OpenTelemetry + Serilog in one building block; one order is one trace across all 13 hosts | Azure Monitor / Application Insights |
+
+![One order's trace in the Aspire dashboard](docs/images/m6-single-trace.png)
+
+One order, one trace: the checkout, the gateway, Orders.Api, the saga, every worker and API, down to the last status update.
+
+**Not in this repo (yet):** an Azure deployment (every Azure service above is an emulator or a local stand-in), the order → ERP mapping, and CI for the end-to-end tests (they run locally only). The full open list is in [docs/architecture.md](docs/architecture.md) §12.
 
 The **why** behind each choice, with the options that lost, is in the [decision records](docs/adr/README.md). What was actually built and tested, milestone by milestone, is in [docs/architecture.md](docs/architecture.md), the source of truth.
 
@@ -35,14 +41,14 @@ build-all.sh                   builds and tests every solution
 
 ## Run it
 
-You need Docker and the .NET 10 SDK (`global.json`).
+You need Docker and the .NET 10 SDK (`global.json`). Give Docker at least **4 GB** of memory: the idle stack is 22 containers using about 1.4 GB (measured with `docker stats`), and the full test run, Testcontainers included, ran in a Docker VM with 4 GB. The first `--build` pulls every base image and builds 13 service images, so expect several minutes.
 
 ```bash
 cp infra/.env.example infra/.env      # fill in every required value; the file explains each
 docker compose -f infra/docker-compose.yml up -d --build
 ```
 
-Generate the keys and secrets with `openssl rand -hex 32`. Compose refuses to start with a value missing, and nothing secret is committed.
+Generate keys and client secrets with `openssl rand -hex 32`, but **not the SQL passwords**: SQL Server needs three of uppercase, lowercase, digits and symbols, and won't start with a hex-only `MSSQL_SA_PASSWORD`. Use `echo "$(openssl rand -base64 24)Aa1_"` for each `*_PASSWORD`. Compose refuses to start with a value missing, and nothing secret is committed.
 
 | Open | URL |
 |---|---|
