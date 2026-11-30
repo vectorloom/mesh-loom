@@ -18,9 +18,13 @@ public sealed class DownstreamApiException(
     HttpStatusCode statusCode,
     IReadOnlyList<string> invalidFields,
     IReadOnlyList<PriceChange>? priceChanges = null,
-    string? problemType = null)
+    string? problemType = null,
+    TimeSpan? retryAfter = null)
     : Exception($"{api} {operation} failed with {(int)statusCode} {statusCode}.")
 {
+    /// <summary>Milestone 7: a 429's Retry-After (the gateway's rate limit), passed on to the browser.</summary>
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+
     /// <summary>Milestone 6b: the ProblemDetails type of a 409 or 422, so the BFF can tell Orders.Api's
     /// problems apart (only the type, never its text).</summary>
     public string? ProblemType { get; } = problemType;
@@ -58,7 +62,10 @@ public sealed class DownstreamApiException(
             (problemType, priceChanges) = await ReadProblemAsync(response, cancellationToken);
         }
 
-        throw new DownstreamApiException(api, operation, response.StatusCode, fields, priceChanges, problemType);
+        var retryAfter = response.StatusCode == HttpStatusCode.TooManyRequests
+            ? BuildingBlocks.Messaging.Workers.DownstreamHttpExtensions.RetryAfter(response)
+            : null;
+        throw new DownstreamApiException(api, operation, response.StatusCode, fields, priceChanges, problemType, retryAfter);
     }
 
     /// <summary>A 409's or 422's problem type and, for price-changed, its changed lines; nothing

@@ -86,11 +86,28 @@ builder.Services.Configure<OrdersApiAuthOptions>(builder.Configuration.GetSectio
 builder.Services.AddSingleton<PartnerTokenProvider>();
 builder.Services.AddTransient<PartnerTokenHandler>();
 builder.Services.AddDownstreamApiClient<InventoryApiClient>("InventoryApi:BaseUrl", builder.Configuration, o => o.SendInternalApiKey = false);
-builder.Services.AddDownstreamApiClient<PartnerTokenClient>("OrdersApi:BaseUrl", builder.Configuration, o => o.SendInternalApiKey = false);
+// Milestone 7: OrdersApi:BaseUrl is the gateway (services/api-gateway), not Orders.Api itself. The two
+// Orders clients get longer timeouts than the shared ones (OrdersApi:Resilience over
+// DownstreamHttp:Resilience): an attempt (25 s) outlasts the gateway's own timeout to Orders.Api
+// (20 s), which outlasts Orders.Api's pricing call (15 s), so the innermost timeout fires first and
+// a gateway 504 comes back as an answer. A 429 from the gateway is retried only when its Retry-After
+// is at most OrdersApi:MaxRetryAfter; a longer one is the "we're busy" ProblemDetails right away.
+var ordersMaxRetryAfter = builder.Configuration.GetValue("OrdersApi:MaxRetryAfter", TimeSpan.FromSeconds(5));
+builder.Services.AddDownstreamApiClient<PartnerTokenClient>("OrdersApi:BaseUrl", builder.Configuration, o =>
+{
+    o.SendInternalApiKey = false;
+    o.ResilienceOverridesKey = "OrdersApi:Resilience";
+    o.MaxRetryAfter = ordersMaxRetryAfter;
+});
 // Milestone 6b: POST /v1/orders is retried like any other call now (RetryUnsafeMethods left at its
 // default, true): it always carries the checkout attempt's Idempotency-Key (CheckoutAttempt), so a
-// retry after a lost response replays the order instead of placing a second one.
-builder.Services.AddDownstreamApiClient<OrdersApiClient>("OrdersApi:BaseUrl", builder.Configuration, o => o.SendInternalApiKey = false)
+// retry after a lost response, a gateway 504 or a 429 replays the order instead of placing a second.
+builder.Services.AddDownstreamApiClient<OrdersApiClient>("OrdersApi:BaseUrl", builder.Configuration, o =>
+    {
+        o.SendInternalApiKey = false;
+        o.ResilienceOverridesKey = "OrdersApi:Resilience";
+        o.MaxRetryAfter = ordersMaxRetryAfter;
+    })
     .AddHttpMessageHandler<PartnerTokenHandler>();
 builder.Services.AddScoped<CheckoutAttempt>();
 

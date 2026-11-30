@@ -58,6 +58,10 @@ public sealed class StorefrontFactory : WebApplicationFactory<Program>
             ["DownstreamHttp:Resilience:Retry:MaxRetryAttempts"] = "1",
             ["DownstreamHttp:Resilience:CircuitBreaker:MinimumThroughput"] = "1000",
             ["DownstreamHttp:Resilience:CircuitBreaker:SamplingDuration"] = "00:00:03",
+            // Milestone 7: the Orders clients' own (longer) timeouts, shortened the same way.
+            ["OrdersApi:Resilience:AttemptTimeout:Timeout"] = "00:00:01",
+            ["OrdersApi:Resilience:TotalRequestTimeout:Timeout"] = "00:00:03",
+            ["OrdersApi:Resilience:CircuitBreaker:SamplingDuration"] = "00:00:03",
         }));
 
         builder.ConfigureTestServices(services =>

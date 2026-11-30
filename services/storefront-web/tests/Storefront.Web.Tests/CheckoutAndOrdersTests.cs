@@ -162,6 +162,84 @@ public sealed class CheckoutAndOrdersTests(StorefrontFactory factory) : IClassFi
         Assert.Equal(placedBefore + 1, factory.Orders.Placed.Count);
     }
 
+    /// <summary>Milestone 7: the gateway's rate limit (a 429 whose Retry-After is longer than the
+    /// Storefront will wait) reaches the customer as "we're busy", with Retry-After. Nothing was
+    /// placed and the attempt keeps its key, so trying again sends the SAME Idempotency-Key.</summary>
+    [Fact]
+    public async Task Checkout_RateLimitedByTheGateway_IsTheBusyProblem_AndTheNextTryUsesTheSameKey()
+    {
+        var item = factory.Inventory.Add("Bench vise", 65m);
+        using var browser = factory.Browser();
+        await browser.RegisterAsync();
+        await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        await browser.OpenCheckoutAsync();
+        var postsBefore = factory.Orders.OrderCalls.Count(r => r.Method == HttpMethod.Post);
+        var placedBefore = factory.Orders.Placed.Count;
+
+        factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" ? TooManyRequests(TimeSpan.FromSeconds(30)) : null;
+        HttpResponseMessage limited;
+        try
+        {
+            limited = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
+        }
+        finally
+        {
+            factory.Orders.Override = null;
+        }
+
+        var again = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        var problem = await limited.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("We're busy right now. Please try again in a moment.", problem.GetProperty("title").GetString());
+        Assert.Equal(TimeSpan.FromSeconds(30), limited.Headers.RetryAfter?.Delta);
+        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+        var posts = factory.Orders.OrderCalls.Where(r => r.Method == HttpMethod.Post).Skip(postsBefore).ToList();
+        Assert.Equal(2, posts.Count); // the long Retry-After wasn't waited out: one POST, then the customer's retry
+        Assert.NotNull(posts[0].IdempotencyKey);
+        Assert.Equal(posts[0].IdempotencyKey, posts[1].IdempotencyKey);
+        Assert.Equal(placedBefore + 1, factory.Orders.Placed.Count);
+    }
+
+    /// <summary>Milestone 7: a 429 with a short Retry-After is retried by the pipeline after that
+    /// wait, inside the Orders client's time budget, with the same Idempotency-Key.</summary>
+    [Fact]
+    public async Task Checkout_A429WithAShortRetryAfter_IsRetried_WithTheSameIdempotencyKey()
+    {
+        var item = factory.Inventory.Add("Clamp", 12m);
+        using var browser = factory.Browser();
+        await browser.RegisterAsync();
+        await browser.SendAsync(HttpMethod.Post, "/api/cart/items", new AddCartItemRequest(item.Id, 1));
+        await browser.OpenCheckoutAsync();
+        var postsBefore = factory.Orders.OrderCalls.Count(r => r.Method == HttpMethod.Post);
+        var attempts = 0;
+        factory.Orders.Override = r => r.Method == HttpMethod.Post && r.PathAndQuery == "/v1/orders" && Interlocked.Increment(ref attempts) == 1
+            ? TooManyRequests(TimeSpan.FromSeconds(1))
+            : null;
+        HttpResponseMessage response;
+        try
+        {
+            response = await browser.SendAsync(HttpMethod.Post, "/api/checkout", new CheckoutRequest("pm_test_visa", Shipping));
+        }
+        finally
+        {
+            factory.Orders.Override = null;
+        }
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var posts = factory.Orders.OrderCalls.Where(r => r.Method == HttpMethod.Post).Skip(postsBefore).ToList();
+        Assert.Equal(2, posts.Count);
+        Assert.Equal(posts[0].IdempotencyKey, posts[1].IdempotencyKey);
+        Assert.Equal(posts[0].Body, posts[1].Body);
+    }
+
+    private static HttpResponseMessage TooManyRequests(TimeSpan retryAfter)
+    {
+        var response = FakeApi.Problem(HttpStatusCode.TooManyRequests, "Too many requests.", "This client's request limit was reached.");
+        response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(retryAfter);
+        return response;
+    }
+
     [Fact]
     public async Task Checkout_WithAnEmptyCart_Is422()
     {

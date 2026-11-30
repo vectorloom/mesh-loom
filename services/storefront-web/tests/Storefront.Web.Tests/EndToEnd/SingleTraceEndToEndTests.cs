@@ -31,6 +31,15 @@ public sealed partial class StorefrontEndToEndTests
 
     private static readonly TimeSpan TraceArrival = TimeSpan.FromSeconds(90);
 
+    /// <summary>Milestone 7: the gateway between the Storefront and Orders.Api. Not in
+    /// <see cref="CompletedOrderServices"/>: it never knows the OrderId, so it has no log line with
+    /// one; its place in the trace is checked by <see cref="AssertTheGatewayIsBetweenStorefrontAndOrdersApi"/>.</summary>
+    private const string GatewayService = "Gateway";
+
+    /// <summary>The start of every JWT Orders.Api issues (base64 of {"alg":"HS256",...}): no
+    /// token may appear in any span or log line.</summary>
+    private const string JwtMarker = "eyJhbGciOiJIUzI1NiIs";
+
     [E2EFact]
     public async Task AnOrder_IsOneTrace_FromCheckoutToItsLastStatusUpdate_AndACompensationStaysInItsOwnTrace()
     {
@@ -38,6 +47,7 @@ public sealed partial class StorefrontEndToEndTests
         await customer.RegisterAsync();
         using var seq = await SeqTraceStore.SignInAsync();
         var internalKey = E2ESecrets.Get("INTERNAL_API_KEY");
+        string[] secrets = ["pm_test_visa", internalKey, JwtMarker, E2ESecrets.Get("STOREFRONT_CLIENT_SECRET"), E2ESecrets.Get("ORDERS_PARTNER_SIGNING_KEY")];
 
         // 1. A normal order, checked out under a trace of the test's own.
         var cheap = (await InStockAsync()).Last(p => p.Price <= 100m && p.Stock >= 5);
@@ -52,6 +62,8 @@ public sealed partial class StorefrontEndToEndTests
             e => CompletedOrderServices.All(s => e.Any(x => x.IsSpan && x.Service == s))
                 && SagaSpans.All(n => e.Any(x => x.IsSpan && x.Name == n))
                 && Statuses(e).IsSupersetOf(["InventoryReserved", "PaymentCharged", "Shipped", "Completed"])
+                && e.Any(x => x.IsSpan && x.Service == GatewayService)
+                && e.Any(x => !x.IsSpan && x.Service == GatewayService)
                 && TraceShape.IsWhole(e, testSpan.ToHexString()),
             TraceArrival);
         var spans = events.Where(e => e.IsSpan).ToList();
@@ -60,9 +72,13 @@ public sealed partial class StorefrontEndToEndTests
         Assert.All(SagaSpans, name => Assert.True(spans.Any(s => s.Name == name), $"No '{name}' span in trace {trace}."));
         Assert.Superset(new HashSet<string> { "InventoryReserved", "PaymentCharged", "Shipped", "Completed" }, Statuses(events));
         AssertNoOrphans(spans, testSpan);
+        AssertTheGatewayIsBetweenStorefrontAndOrdersApi(spans);
         await AssertTheOrdersWorkIsInOneTraceAsync(seq, orderId, trace);
         await AssertLogsFromEveryServiceAsync(seq, trace, orderId);
-        AssertNoSecrets(events, "pm_test_visa", internalKey);
+
+        // The scan covers the gateway's spans and its log lines too (they are in the trace).
+        Assert.Contains(events, e => !e.IsSpan && e.Service == GatewayService);
+        AssertNoSecrets(events, secrets);
         ReportEventGridLeg(spans);
 
         // 2. The same, now returning, customer orders over 5000: declined, compensated. The
@@ -91,7 +107,32 @@ public sealed partial class StorefrontEndToEndTests
         Assert.Contains("Compensated", Statuses(compensation));
         AssertNoOrphans(compensationSpanList, bigTestSpan);
         await AssertTheOrdersWorkIsInOneTraceAsync(seq, bigOrderId, bigTrace);
-        AssertNoSecrets(compensation, "pm_test_visa", internalKey);
+        AssertNoSecrets(compensation, secrets);
+    }
+
+    /// <summary>
+    /// Milestone 7: the order's POST went Storefront.Web -> Gateway -> Orders.Api in its one trace:
+    /// the gateway's request span is a child of a Storefront.Web span, its proxy span a child of that,
+    /// and Orders.Api's POST /v1/orders a child of the proxy span.
+    /// </summary>
+    private static void AssertTheGatewayIsBetweenStorefrontAndOrdersApi(List<SeqEvent> spans)
+    {
+        var byId = spans.Where(s => s.SpanId is not null).GroupBy(s => s.SpanId!).ToDictionary(g => g.Key, g => g.First());
+        var ordersPost = spans.Where(s => s.Service == "Orders.Api" && s.Name.StartsWith("POST /v1/orders", StringComparison.Ordinal)).ToList();
+        Assert.True(ordersPost.Count > 0, "No Orders.Api POST /v1/orders span in the trace.");
+
+        var chains = ordersPost.Select(post =>
+        {
+            var proxy = post.ParentId is { } p ? byId.GetValueOrDefault(p) : null;
+            var edge = proxy?.ParentId is { } e ? byId.GetValueOrDefault(e) : null;
+            var caller = edge?.ParentId is { } c ? byId.GetValueOrDefault(c) : null;
+            return (Proxy: proxy, Edge: edge, Caller: caller);
+        }).ToList();
+
+        Assert.True(
+            chains.Any(c => c.Proxy?.Service == GatewayService && c.Edge?.Service == GatewayService && c.Caller?.Service == "Storefront.Web"),
+            "Orders.Api's POST /v1/orders isn't under the gateway's spans under Storefront.Web: "
+            + string.Join("; ", chains.Select(c => $"{c.Caller?.Service} '{c.Caller?.Name}' -> {c.Edge?.Service} '{c.Edge?.Name}' -> {c.Proxy?.Service} '{c.Proxy?.Name}'")));
     }
 
     private static (ActivityTraceId Trace, ActivitySpanId Span) NewTraceParent() => (ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom());

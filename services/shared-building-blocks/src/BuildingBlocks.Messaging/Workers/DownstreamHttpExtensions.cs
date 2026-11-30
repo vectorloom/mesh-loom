@@ -1,9 +1,12 @@
+using System.Net;
 using System.Net.Sockets;
 using BuildingBlocks.ServiceAuth;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Http.Resilience;
+using Polly;
+using Polly.Retry;
 
 namespace BuildingBlocks.Messaging.Workers;
 
@@ -52,6 +55,17 @@ public static class DownstreamHttpExtensions
         // key handler, so every retry attempt is a fresh request that gets the header stamped
         // again.
         var resilience = client.AddStandardResilienceHandler(configuration.GetSection(ResilienceSectionKey));
+        if (options.ResilienceOverridesKey is { } overridesKey)
+        {
+            // Bound after the shared section, so only what the client's own section sets differs.
+            resilience.Configure(configuration.GetSection(overridesKey));
+        }
+
+        if (options.MaxRetryAfter is { } maxRetryAfter)
+        {
+            resilience.Configure(pipeline => pipeline.Retry.ShouldHandle = RetryAfterWithin(pipeline.Retry.ShouldHandle, maxRetryAfter));
+        }
+
         if (!options.RetryUnsafeMethods)
         {
             resilience.Configure(pipeline => pipeline.Retry.DisableForUnsafeHttpMethods());
@@ -86,6 +100,29 @@ public static class DownstreamHttpExtensions
                 new Uri(BaseUri(sp, baseUrlKey), "health")),
             failureStatus: null,
             tags));
+
+    /// <summary>
+    /// The retry predicate, except that a 429 whose Retry-After is longer than
+    /// <paramref name="maxRetryAfter"/> is not retried. The standard pipeline already waits for
+    /// Retry-After before retrying a 429; a wait longer than the caller's own time budget would only
+    /// end in its total timeout, so the 429 is returned straight away for the caller to report.
+    /// </summary>
+    public static Func<RetryPredicateArguments<HttpResponseMessage>, ValueTask<bool>> RetryAfterWithin(
+        Func<RetryPredicateArguments<HttpResponseMessage>, ValueTask<bool>> inner,
+        TimeSpan maxRetryAfter) =>
+        args => args.Outcome.Result is { StatusCode: HttpStatusCode.TooManyRequests } response
+                && RetryAfter(response) is { } wait
+                && wait > maxRetryAfter
+            ? ValueTask.FromResult(false)
+            : inner(args);
+
+    /// <summary>A response's Retry-After as a delay (either form), or null without one.</summary>
+    public static TimeSpan? RetryAfter(HttpResponseMessage response) => response.Headers.RetryAfter switch
+    {
+        { Delta: { } delta } => delta,
+        { Date: { } date } => date - DateTimeOffset.UtcNow,
+        _ => null,
+    };
 
     /// <summary>DownstreamHttp:ConnectTimeout, or <see cref="DefaultConnectTimeout"/> when unset.</summary>
     public static TimeSpan ConnectTimeout(IConfiguration configuration) =>
@@ -141,4 +178,14 @@ public sealed class DownstreamApiClientOptions
     /// by OrderId or an Idempotency-Key (the workers' calls, and since Milestone 6b the Storefront's
     /// POST /v1/orders); turn it off for a call that isn't, where a retry could act twice.</summary>
     public bool RetryUnsafeMethods { get; set; } = true;
+
+    /// <summary>Milestone 7: a configuration section bound over DownstreamHttp:Resilience for this
+    /// client only (null, the default: none). The Storefront's Orders.Api clients use it for longer
+    /// timeouts than its Inventory.Api client, since they go through the gateway.</summary>
+    public string? ResilienceOverridesKey { get; set; }
+
+    /// <summary>Milestone 7: retry a 429 only when its Retry-After is at most this long (null, the
+    /// default: any Retry-After, which is the standard pipeline's behavior). A longer wait is
+    /// returned to the caller as the 429 instead of running into its total timeout.</summary>
+    public TimeSpan? MaxRetryAfter { get; set; }
 }

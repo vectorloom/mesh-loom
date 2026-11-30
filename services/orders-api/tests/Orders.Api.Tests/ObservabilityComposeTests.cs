@@ -22,7 +22,8 @@ public class ObservabilityComposeTests
         Assert.DoesNotContain("SEQ_FIRSTRUN_ADMINPASSWORD:", seq);
     }
 
-    /// <summary>All twelve .NET hosts, with the service name each passes to AddObservability.</summary>
+    /// <summary>All thirteen .NET hosts (the gateway since Milestone 7), with the service name each
+    /// passes to AddObservability.</summary>
     public static TheoryData<string, string> DotNetServices => new()
     {
         { "inventory-api", "Inventory.Api" },
@@ -37,6 +38,7 @@ public class ObservabilityComposeTests
         { "workers-notification", "Workers.Notification" },
         { "order-fulfillment-orchestrator", "OrderFulfillment.Orchestrator" },
         { "storefront-web", "Storefront.Web" },
+        { "api-gateway", "Gateway" },
     };
 
     /// <summary>Every .NET service sends OTLP to the collector under its own service name. For the
