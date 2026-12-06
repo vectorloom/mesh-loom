@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Shipping.Contracts;
 using Shipping.Domain;
@@ -34,10 +35,12 @@ public class ShipmentService(ShippingDbContext db)
         {
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (IsDuplicateOrderId(exception))
         {
             // Two first-time requests for the same OrderId raced past the lookup above;
-            // the unique index caught it. Replay the winner instead of erroring.
+            // the unique index caught it. Replay the winner instead of erroring. Milestone 7c:
+            // only that violation; any other DbUpdateException (a value too long, another
+            // constraint, a deadlock that outlasted the retries) is a real error and propagates.
             db.ChangeTracker.Clear();
             var winner = await db.Shipments.SingleAsync(s => s.OrderId == request.OrderId, cancellationToken);
             return winner.ToResponse();
@@ -97,6 +100,17 @@ public class ShipmentService(ShippingDbContext db)
 
         return null;
     }
+
+    /// <summary>EF Core's name for the unique index on Shipments.OrderId (ShippingDbContext;
+    /// migration InitialCreate).</summary>
+    public const string OrderIdIndexName = "IX_Shipments_OrderId";
+
+    /// <summary>A violation of the unique index on OrderId (SQL Server 2601; 2627 if it ever
+    /// becomes a constraint), matched by name so no other key or constraint is mistaken for the
+    /// race.</summary>
+    private static bool IsDuplicateOrderId(DbUpdateException exception) =>
+        exception.InnerException is SqlException { Number: 2627 or 2601 } sql
+        && sql.Message.Contains(OrderIdIndexName, StringComparison.Ordinal);
 
     private async Task<bool> OrderHasShipmentAsync(Guid orderId, CancellationToken cancellationToken)
     {
