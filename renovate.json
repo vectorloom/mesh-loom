@@ -27,11 +27,17 @@
   ],
   "packageRules": [
     {
-      "description": "SQL Server tags are 2022-CU<n>-ubuntu-22.04: a CU is a patch. A CU upgrade migrates the local volume irreversibly.",
+      "description": "SQL Server tags are 2022-CU<n>-ubuntu-22.04 or 2022-CU<n>-GDR<m>-ubuntu-22.04 (a security fix on that CU): a CU is a patch, a GDR a build within it, so CU27 < CU27-GDR1 < CU27-GDR2 < CU28. A CU upgrade migrates the local volume irreversibly.",
       "matchDatasources": ["docker"],
       "matchDepNames": ["mcr.microsoft.com/mssql/server"],
-      "versioning": "regex:^(?<major>\\d{4})-CU(?<patch>\\d+)-(?<compatibility>ubuntu-\\d+\\.\\d+)$",
+      "versioning": "regex:^(?<major>\\d{4})-CU(?<patch>\\d+)(?:-GDR(?<build>\\d+))?-(?<compatibility>ubuntu-\\d+\\.\\d+)$",
       "prBodyNotes": ["**SQL Server CU upgrade:** the first start on the new image migrates the existing `sqlserver-data` volume in place, and that can't be rolled back (only `docker compose down -v`, which deletes all local data). Say so in the PR before merging."]
+    },
+    {
+      "description": "Never propose 2022-CU28: Microsoft withdrew it from MCR in 2026-12 (tag and digest gone, CI failed with 'manifest unknown'), and we went back to CU27-GDR2 (docs/architecture.md section 17). If the tag reappears, a person decides, not Renovate. A later CU or a CU28 GDR is still proposed.",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["mcr.microsoft.com/mssql/server"],
+      "allowedVersions": "!/^2022-CU28-ubuntu-/"
     },
     {
       "description": "Functions host tags are <host version>-<build>-dotnet-isolated<.NET>: a new build is a patch, a new host minor a minor.",
