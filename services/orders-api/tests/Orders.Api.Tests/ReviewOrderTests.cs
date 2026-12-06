@@ -42,6 +42,10 @@ public class ReviewOrderTests(OrdersApiFixture fixture)
         Assert.False(orderPlaced.GetProperty("requiresReview").GetBoolean());
         Assert.DoesNotContain(TestOrderData.PaymentMethodToken, message.Body.ToString()); // fetched just in time (Milestone 4b)
 
+        // Milestone 7b: the order's own date (the ERP record's order date), not the approval's.
+        Assert.Equal(flagged.CreatedAt, orderPlaced.GetProperty("orderedAtUtc").GetDateTimeOffset());
+        Assert.True(orderPlaced.GetProperty("occurredAtUtc").GetDateTimeOffset() > flagged.CreatedAt);
+
         // Event Grid announces it too: "under review" at creation, "received" on approval.
         var id = flagged.OrderId.ToString();
         Assert.Equal(2, await fixture.WithDbContextAsync(db => db.EventGridOutboxMessages.CountAsync(m => m.PayloadJson.Contains(id))));

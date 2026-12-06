@@ -12,6 +12,7 @@ namespace BuildingBlocks.Observability;
 /// <item><term>saga.step_timeouts</term><description>{timeout}, tag step (inventory, payment, shipment). Recorded with the final status of a saga that gave up waiting on a step.</description></item>
 /// <item><term>saga.compensation_failures</term><description>{saga}. A saga that ended Failed because a compensation didn't complete.</description></item>
 /// <item><term>messages.dead_lettered</term><description>{message}, tag queue. Next to the MessageDeadLettered alert.</description></item>
+/// <item><term>erp.submissions</term><description>{submission}, tag outcome (sent or not_sent). Milestone 7b: the saga's SubmitOrderToErp send for a completed order, recorded by its activities.</description></item>
 /// </list>
 /// The orchestrator records from activities, never from the orchestrator function, which replays
 /// and must stay deterministic. No tag ever carries an order id, customer or payment data: tag
@@ -27,12 +28,18 @@ public static class BusinessMetrics
     public const string SagaStepTimeoutsName = "saga.step_timeouts";
     public const string SagaCompensationFailuresName = "saga.compensation_failures";
     public const string MessagesDeadLetteredName = "messages.dead_lettered";
+    public const string ErpSubmissionsName = "erp.submissions";
 
     public const string RequiresReviewTag = "requires_review";
     public const string FraudCheckTag = "fraud_check";
     public const string StatusTag = "status";
     public const string StepTag = "step";
     public const string QueueTag = "queue";
+    public const string OutcomeTag = "outcome";
+
+    /// <summary>erp.submissions' outcome tag values (Milestone 7b).</summary>
+    public const string ErpSent = "sent";
+    public const string ErpNotSent = "not_sent";
 
     /// <summary>The terminal statuses saga.completed and saga.duration are tagged with.</summary>
     public static readonly IReadOnlySet<string> TerminalStatuses = new HashSet<string>(StringComparer.Ordinal) { "Completed", "Compensated", "Failed" };
@@ -45,6 +52,7 @@ public static class BusinessMetrics
     private static readonly Counter<long> SagaStepTimeouts = Meter.CreateCounter<long>(SagaStepTimeoutsName, "{timeout}", "Saga steps whose reply didn't arrive in time.");
     private static readonly Counter<long> SagaCompensationFailures = Meter.CreateCounter<long>(SagaCompensationFailuresName, "{saga}", "Sagas left Failed because a compensation didn't complete.");
     private static readonly Counter<long> MessagesDeadLettered = Meter.CreateCounter<long>(MessagesDeadLetteredName, "{message}", "Messages a worker moved to its dead-letter queue.");
+    private static readonly Counter<long> ErpSubmissions = Meter.CreateCounter<long>(ErpSubmissionsName, "{submission}", "Completed orders the saga sent (or failed to send) to the ERP.");
 
     /// <summary>The fraud_check tag's values (Milestone 7): whether the FraudCheck flag was on, off,
     /// or not defined (which runs the rule: the flag fails closed).</summary>
@@ -82,4 +90,9 @@ public static class BusinessMetrics
 
     public static void MessageDeadLettered(string queue) =>
         MessagesDeadLettered.Add(1, new KeyValuePair<string, object?>(QueueTag, queue));
+
+    /// <summary>Milestone 7b: the saga's SubmitOrderToErp for a completed order was sent, or wasn't
+    /// even after the activity's retries.</summary>
+    public static void ErpSubmission(bool sent) =>
+        ErpSubmissions.Add(1, new KeyValuePair<string, object?>(OutcomeTag, sent ? ErpSent : ErpNotSent));
 }

@@ -51,6 +51,11 @@ public class OrderPlacedOutboxDeliveryTests(OrdersApiFixture fixture)
         Assert.NotNull(message);
         Assert.Contains(TestOrderData.Shipping.RecipientName, message!.Body.ToString());
         Assert.DoesNotContain(TestOrderData.PaymentMethodToken, message.Body.ToString());
+        using (var envelope = JsonDocument.Parse(message.Body.ToString()))
+        {
+            // Milestone 7b: when the order was placed, for the ERP record's order date.
+            Assert.Equal(created.CreatedAt, envelope.RootElement.GetProperty("message").GetProperty("orderedAtUtc").GetDateTimeOffset());
+        }
 
         // Event Grid leg: EventGridOutboxDispatcher's next poll cycle publishes it to the namespace
         // topic. The push subscription (analytics' stand-in) gets it...

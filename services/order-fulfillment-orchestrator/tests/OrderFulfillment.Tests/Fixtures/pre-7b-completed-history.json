@@ -1,0 +1,154 @@
+{
+  "name": "OrderFulfillmentOrchestrator",
+  "instanceId": "7cd061ea-69d2-46cd-957f-b769c89f3417",
+  "runtimeStatus": "Completed",
+  "input": {
+    "OrderId": "7cd061ea-69d2-46cd-957f-b769c89f3417",
+    "CustomerId": "replay-fixture-customer",
+    "TotalAmount": 24.0,
+    "Lines": [
+      {
+        "ProductId": "7c752aef-72d4-4525-a6ba-65b98587d412",
+        "Quantity": 2
+      }
+    ],
+    "RecipientName": "Replay Fixture",
+    "ShippingAddress": "1 Fixture Lane, Springfield",
+    "Timeouts": {
+      "Step": "00:10:00",
+      "Compensation": "00:10:00",
+      "Inventory": "00:10:00",
+      "Payment": "00:10:00",
+      "Shipment": "00:10:00",
+      "ForInventory": "00:10:00",
+      "ForPayment": "00:10:00",
+      "ForShipment": "00:10:00"
+    },
+    "HasShippingDetails": true
+  },
+  "createdTime": "2026-11-30T16:34:18Z",
+  "lastUpdatedTime": "2026-11-30T16:34:21Z",
+  "historyEvents": [
+    {
+      "EventType": "ExecutionStarted",
+      "Input": "{\"OrderId\":\"7cd061ea-69d2-46cd-957f-b769c89f3417\",\"CustomerId\":\"replay-fixture-customer\",\"TotalAmount\":24.00,\"Lines\":[{\"ProductId\":\"7c752aef-72d4-4525-a6ba-65b98587d412\",\"Quantity\":2}],\"RecipientName\":\"Replay Fixture\",\"ShippingAddress\":\"1 Fixture Lane, Springfield\",\"Timeouts\":{\"Step\":\"00:10:00\",\"Compensation\":\"00:10:00\",\"Inventory\":\"00:10:00\",\"Payment\":\"00:10:00\",\"Shipment\":\"00:10:00\",\"ForInventory\":\"00:10:00\",\"ForPayment\":\"00:10:00\",\"ForShipment\":\"00:10:00\"},\"HasShippingDetails\":true}",
+      "Correlation": null,
+      "ParentTraceContext": {
+        "TraceParent": "00-115998dd4b8c8bebefd52b82d0f4b8e7-3fda1a20c0619015-01",
+        "TraceState": "",
+        "Id": "00-115998dd4b8c8bebefd52b82d0f4b8e7-bff683ab989597d1-01",
+        "SpanId": "bff683ab989597d1",
+        "ActivityStartTime": "2026-11-30T16:34:18.5267803+00:00"
+      },
+      "ScheduledStartTime": null,
+      "Generation": 0,
+      "GenerateNewTrace": false,
+      "Timestamp": "2026-11-30T16:34:18.463779Z",
+      "FunctionName": "OrderFulfillmentOrchestrator"
+    },
+    {
+      "EventType": "TaskCompleted",
+      "Result": null,
+      "Timestamp": "2026-11-30T16:34:18.6568021Z",
+      "ScheduledTime": "2026-11-30T16:34:18.5674533+00:00",
+      "FunctionName": "SendReserveInventory",
+      "Input": null
+    },
+    {
+      "EventType": "TimerCreated",
+      "FireAt": "2026-11-30T16:44:18.6711177Z",
+      "Timestamp": "2026-11-30T16:34:18.682274Z"
+    },
+    {
+      "EventType": "EventRaised",
+      "Name": "InventoryResult",
+      "Input": "{\"CommandId\":\"5fe14e8e-6a80-f4c2-962e-0373ec99cc71\",\"Reserved\":true,\"ReservationId\":\"de82ac50-4862-44bd-91a6-d61ae27e06f7\",\"Reason\":null}",
+      "ParentTraceContext": null,
+      "Timestamp": "2026-11-30T16:34:19.2455429Z"
+    },
+    {
+      "EventType": "TaskCompleted",
+      "Result": true,
+      "Timestamp": "2026-11-30T16:34:19.3477011Z",
+      "ScheduledTime": "2026-11-30T16:34:19.2784205+00:00",
+      "FunctionName": "UpdateOrderStatus",
+      "Input": null
+    },
+    {
+      "EventType": "TaskCompleted",
+      "Result": null,
+      "Timestamp": "2026-11-30T16:34:19.4273445Z",
+      "ScheduledTime": "2026-11-30T16:34:19.3702578+00:00",
+      "FunctionName": "SendChargePayment",
+      "Input": null
+    },
+    {
+      "EventType": "TimerCreated",
+      "FireAt": "2026-11-30T16:44:19.4735165Z",
+      "Timestamp": "2026-11-30T16:34:19.4772127Z"
+    },
+    {
+      "EventType": "EventRaised",
+      "Name": "PaymentResult",
+      "Input": "{\"CommandId\":\"abc2bfc4-a694-0007-3b9c-46143d4b4e76\",\"Charged\":true,\"ChargeId\":\"c236d486-2a3a-462a-a5f1-176102422efe\",\"Reason\":null}",
+      "ParentTraceContext": null,
+      "Timestamp": "2026-11-30T16:34:19.8774287Z"
+    },
+    {
+      "EventType": "TaskCompleted",
+      "Result": true,
+      "Timestamp": "2026-11-30T16:34:19.935521Z",
+      "ScheduledTime": "2026-11-30T16:34:19.8936607+00:00",
+      "FunctionName": "UpdateOrderStatus",
+      "Input": null
+    },
+    {
+      "EventType": "TaskCompleted",
+      "Result": null,
+      "Timestamp": "2026-11-30T16:34:20.0577982Z",
+      "ScheduledTime": "2026-11-30T16:34:19.9850459+00:00",
+      "FunctionName": "SendArrangeShipment",
+      "Input": null
+    },
+    {
+      "EventType": "TimerCreated",
+      "FireAt": "2026-11-30T16:44:20.0727303Z",
+      "Timestamp": "2026-11-30T16:34:20.0755524Z"
+    },
+    {
+      "EventType": "EventRaised",
+      "Name": "ShipmentResult",
+      "Input": "{\"CommandId\":\"3e81485a-7b95-909b-b214-9439571395d7\",\"Arranged\":true,\"ShipmentId\":\"e27e63b7-b7ed-4692-a961-9a04697910f9\",\"TrackingNumber\":\"FSC549272798448\",\"EstimatedDeliveryDate\":\"2026-12-03\",\"Reason\":null}",
+      "ParentTraceContext": null,
+      "Timestamp": "2026-11-30T16:34:21.0305658Z"
+    },
+    {
+      "EventType": "TaskCompleted",
+      "Result": true,
+      "Timestamp": "2026-11-30T16:34:21.0910415Z",
+      "ScheduledTime": "2026-11-30T16:34:21.0603616+00:00",
+      "FunctionName": "UpdateOrderStatus",
+      "Input": null
+    },
+    {
+      "EventType": "TaskCompleted",
+      "Result": true,
+      "Timestamp": "2026-11-30T16:34:21.1398406Z",
+      "ScheduledTime": "2026-11-30T16:34:21.1070044+00:00",
+      "FunctionName": "UpdateOrderStatus",
+      "Input": null
+    },
+    {
+      "EventType": "ExecutionCompleted",
+      "OrchestrationStatus": "Completed",
+      "Result": {
+        "Status": "Completed",
+        "Reason": null,
+        "TrackingNumber": "FSC549272798448",
+        "CompensationFailed": false
+      },
+      "FailureDetails": null,
+      "Timestamp": "2026-11-30T16:34:21.1603759Z"
+    }
+  ]
+}

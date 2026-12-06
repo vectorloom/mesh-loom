@@ -91,7 +91,10 @@ public class ReviewOrderCommandHandler(
                     PaymentMethodToken: null, // fetched just in time by Workers.Payment (Milestone 4b)
                     order.RecipientName,
                     order.ShippingAddress,
-                    RequiresReview: false),
+                    RequiresReview: false,
+                    // The order's own date, not the approval's (Milestone 7b: the ERP record's
+                    // order date comes from here).
+                    OrderedAtUtc: order.CreatedAt),
                 cancellationToken);
         }
 

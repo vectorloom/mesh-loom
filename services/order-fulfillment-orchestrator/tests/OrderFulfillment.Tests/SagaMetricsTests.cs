@@ -78,7 +78,7 @@ public sealed class SagaMetricsTests
         var orderId = Guid.NewGuid();
 
         await activities.UpdateOrderStatusAsync(new OrderStatusChange(orderId, "PaymentCharged", null), CancellationToken.None);
-        Assert.Empty(metrics.Measurements);
+        Assert.DoesNotContain(metrics.Measurements, m => m.Name.StartsWith("saga.", StringComparison.Ordinal));
 
         await activities.UpdateOrderStatusAsync(
             new OrderStatusChange(orderId, "Compensated", "Timed out.", StatusReasonCode: "TimedOut", SagaStartedAtUtc: started, TimedOutStep: "payment"),
@@ -92,7 +92,9 @@ public sealed class SagaMetricsTests
         Assert.Contains((BusinessMetrics.SagaStepTimeoutsName, 1.0, "step=payment"), metrics.Measurements);
         Assert.Contains((BusinessMetrics.SagaCompletedName, 1.0, "status=Failed"), metrics.Measurements);
         Assert.Contains((BusinessMetrics.SagaCompensationFailuresName, 1.0, string.Empty), metrics.Measurements);
-        Assert.Equal(6, metrics.Measurements.Count); // two completions, two durations, a timeout, a compensation failure
+        // Two completions, two durations, a timeout, a compensation failure. Only the saga.*
+        // instruments: the listener is process-wide, and other tests record erp.submissions.
+        Assert.Equal(6, metrics.Measurements.Count(m => m.Name.StartsWith("saga.", StringComparison.Ordinal)));
     }
 
     private static FulfillmentActivities Activities(TimeProvider clock) => new(

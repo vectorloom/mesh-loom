@@ -1,5 +1,7 @@
+using BuildingBlocks.Observability;
 using Integration.EventBus;
 using Integration.EventBus.Commands;
+using MeshLoom.Testing;
 using Microsoft.Extensions.Logging.Abstractions;
 using OrderFulfillment.Orchestrator.Clients;
 using OrderFulfillment.Orchestrator.Messaging;
@@ -80,6 +82,60 @@ public sealed class FulfillmentActivitiesTests
             compensated => Assert.Contains("\"statusReasonCode\":\"PaymentDeclined\"", compensated.Body));
     }
 
+    /// <summary>Milestone 7b: the completed order goes to erp-queue with no time-to-live (nothing
+    /// waits for it, so it must not expire with a step's timeout), carries no address or token,
+    /// and erp.submissions records it as sent.</summary>
+    [Fact]
+    public async Task SubmitOrderToErp_GoesToTheErpQueue_NeverExpires_AndCarriesNoAddressOrToken()
+    {
+        using var metrics = new MetricCapture(BusinessMetrics.MeterName);
+        var orderId = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var orderedAt = new DateTimeOffset(2026, 11, 29, 22, 15, 0, TimeSpan.Zero);
+        var completedAt = orderedAt.AddMinutes(3);
+
+        await Activities().SendSubmitOrderToErpAsync(
+            new ErpSubmission(orderId, "customer-1", "Ada Lovelace", 59.97m, orderedAt, completedAt, [new FulfillmentLine(productId, 3, 19.99m)]),
+            CancellationToken.None);
+
+        var sent = Assert.Single(_sender.Sent);
+        AssertSent<SubmitOrderToErp>(sent, "erp-queue", orderId, ttl: null);
+        var command = (SubmitOrderToErp)sent.Command;
+        Assert.Equal(orderId, command.OrderId);
+        Assert.Equal("customer-1", command.CustomerId);
+        Assert.Equal("Ada Lovelace", command.CustomerName);
+        Assert.Equal(59.97m, command.TotalAmount);
+        Assert.Equal(orderedAt, command.OrderedAtUtc);
+        Assert.Equal(completedAt, command.CompletedAtUtc);
+        Assert.Equal([new SubmitOrderToErpLine(productId, 3, 19.99m)], command.Lines);
+
+        var json = System.Text.Json.JsonSerializer.Serialize(command);
+        Assert.DoesNotContain("Address", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Token", json, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal([(BusinessMetrics.ErpSubmissionsName, 1.0, "outcome=sent")], ErpMeasurements(metrics));
+    }
+
+    /// <summary>A send that throws records nothing (Durable retries it); only the saga's
+    /// not-sent activity, after the last retry, records not_sent.</summary>
+    [Fact]
+    public async Task ErpSubmissions_RecordsNotSent_OnlyFromTheNotSentActivity()
+    {
+        using var metrics = new MetricCapture(BusinessMetrics.MeterName);
+        var failing = new FulfillmentActivities(new FailingSender(), new OrdersApiClient(new HttpClient()), NullLogger<FulfillmentActivities>.Instance);
+        var submission = new ErpSubmission(Guid.NewGuid(), "customer-1", "Ada Lovelace", 1m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, []);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => failing.SendSubmitOrderToErpAsync(submission, CancellationToken.None));
+        Assert.Empty(ErpMeasurements(metrics));
+
+        failing.RecordErpNotSent(submission.OrderId);
+
+        Assert.Equal([(BusinessMetrics.ErpSubmissionsName, 1.0, "outcome=not_sent")], ErpMeasurements(metrics));
+    }
+
+    private static List<(string Name, double Value, string Tags)> ErpMeasurements(MetricCapture metrics) =>
+        metrics.Measurements.Where(m => m.Name == BusinessMetrics.ErpSubmissionsName).ToList();
+
     private static void AssertSent<T>((string Queue, IIntegrationCommand Command, Guid CorrelationId, TimeSpan? Ttl) sent, string queue, Guid orderId, TimeSpan? ttl)
         where T : IIntegrationCommand
     {
@@ -112,5 +168,11 @@ public sealed class FulfillmentActivitiesTests
             Sent.Add((queueName, command, correlationId, timeToLive));
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class FailingSender : ICommandSender
+    {
+        public Task SendAsync<T>(string queueName, T command, Guid correlationId, TimeSpan? timeToLive, CancellationToken cancellationToken)
+            where T : IIntegrationCommand => throw new InvalidOperationException("Service Bus is unreachable.");
     }
 }

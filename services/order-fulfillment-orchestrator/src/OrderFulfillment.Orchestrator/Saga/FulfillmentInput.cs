@@ -14,6 +14,10 @@ namespace OrderFulfillment.Orchestrator.Saga;
 /// (<see cref="SagaHistoryPurge"/>).
 /// </para>
 /// </summary>
+/// <param name="OrderedAtUtc">Added in Milestone 7b, for the ERP record's order date: OrderPlaced's
+/// OrderedAtUtc, or its OccurredAtUtc for an event published before 7b (the same moment for an
+/// order that wasn't held for review). Null in the input of an instance started before 7b; the
+/// saga then uses its own start time (<see cref="OrderFulfillmentSaga"/>).</param>
 public sealed record FulfillmentInput(
     Guid OrderId,
     string CustomerId,
@@ -21,7 +25,8 @@ public sealed record FulfillmentInput(
     IReadOnlyList<FulfillmentLine> Lines,
     string? RecipientName,
     string? ShippingAddress,
-    SagaTimeouts Timeouts)
+    SagaTimeouts Timeouts,
+    DateTimeOffset? OrderedAtUtc = null)
 {
     /// <summary>False only for an OrderPlaced produced before Milestone 3a added these fields.</summary>
     public bool HasShippingDetails => !string.IsNullOrEmpty(RecipientName) && !string.IsNullOrEmpty(ShippingAddress);
@@ -30,13 +35,16 @@ public sealed record FulfillmentInput(
         order.OrderId,
         order.CustomerId,
         order.TotalAmount,
-        order.Items.Select(item => new FulfillmentLine(item.ProductId, item.Quantity)).ToList(),
+        order.Items.Select(item => new FulfillmentLine(item.ProductId, item.Quantity, item.UnitPrice)).ToList(),
         order.RecipientName,
         order.ShippingAddress,
-        timeouts);
+        timeouts,
+        order.OrderedAtUtc ?? order.OccurredAtUtc);
 }
 
-public sealed record FulfillmentLine(Guid ProductId, int Quantity);
+/// <param name="UnitPrice">Added in Milestone 7b, for the ERP command's lines. Null in the input of
+/// an instance started before 7b.</param>
+public sealed record FulfillmentLine(Guid ProductId, int Quantity, decimal? UnitPrice = null);
 
 /// <summary>
 /// How long the saga waits for each reply. Part of the input, not read from configuration inside
