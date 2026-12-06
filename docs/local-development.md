@@ -15,6 +15,7 @@ The details the [README](../README.md) leaves out: every local endpoint, every s
 | FakeShippingCarrier | http://localhost:5105 | `/swagger` |
 | Orders.Api | http://localhost:5106 | `/swagger`. Published locally for tests, E2E and Swagger; in Azure only API Management would be public |
 | Workers.Inventory, .Payment, .Shipping, .Notification | http://localhost:5107 to 5110 | `/health` and `/health/ready` only |
+| Workers.Erp | http://localhost:5113 | Milestone 7b, the ERP's anti-corruption layer: `/health` and `/health/ready` only |
 | OrderFulfillment.Orchestrator | http://localhost:5111 | The Durable Functions saga: health and the Durable status API |
 | Seq | http://localhost:8080 | Sign in as `admin` with `SEQ_ADMIN_PASSWORD`: every service's logs and every trace's spans |
 | Aspire dashboard | http://localhost:18888 | No sign-in locally: Traces, Structured logs, Metrics |

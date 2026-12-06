@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MeshLoom.Testing;
 
 namespace OrderFulfillment.Tests.EndToEnd;
@@ -62,6 +63,12 @@ public sealed class FulfillmentSagaEndToEndTests : IDisposable
 
         // Milestone 5: the order explains itself in customer-safe words, not the gateway's.
         Assert.Equal("Your payment was declined.", (await _stack.OrderAsync(orderId)).GetProperty("statusReason").GetString());
+
+        // Milestone 7b: only Completed orders reach the ERP. The customer's first order did, which
+        // shows the ERP leg is working; this one, given ample time to arrive, never does.
+        await _stack.WaitForErpRecordAsync(firstOrder, ErpArrival);
+        await Task.Delay(TimeSpan.FromSeconds(15));
+        Assert.Null(await _stack.ErpRecordAsync(orderId));
     }
 
     [E2EFact]
@@ -91,7 +98,65 @@ public sealed class FulfillmentSagaEndToEndTests : IDisposable
         Assert.StartsWith("FSC", trackingNumber);
 
         // Milestone 5: the saga recorded it on the order too, for the Storefront.
-        Assert.Equal(trackingNumber, (await _stack.OrderAsync(orderId)).GetProperty("trackingNumber").GetString());
+        var order = await _stack.OrderAsync(orderId);
+        Assert.Equal(trackingNumber, order.GetProperty("trackingNumber").GetString());
+
+        // Milestone 7b: the ERP holds the order, mapped by Workers.Erp into its own terms
+        // (docs/architecture.md section 20): exactly these five fields, nothing of ours.
+        var record = await _stack.WaitForErpRecordAsync(orderId, ErpArrival);
+        AssertIsTheErpRecordOf(record, order);
+    }
+
+    /// <summary>
+    /// Milestone 7b: with the ERP down, the order still completes (the ERP can never delay or fail
+    /// it), and the record lands once the adapter is back, through Workers.Erp's delayed
+    /// redelivery (the first is after 30 s). The command waits in erp-queue, not in the saga.
+    /// </summary>
+    [E2EFact]
+    public async Task WithTheErpDown_TheOrderStillCompletes_AndTheRecordLandsAfterARedelivery()
+    {
+        await _stack.AuthenticateAsync();
+        var product = (await _stack.ProductsAsync()).Last(p => p.Price <= 100m && p.Stock >= 1);
+
+        await ComposeControl.StopAsync(ErpAdapterContainer);
+        Guid orderId;
+        try
+        {
+            orderId = await _stack.PlaceOrderAsync($"e2e-erp-down-{Guid.NewGuid():N}", product, 1);
+            Assert.Equal("Completed", await _stack.WaitForStatusAsync(orderId, "Completed", "Compensated", "Failed"));
+
+            // Give Workers.Erp time to fail its first delivery while the adapter is down.
+            await Task.Delay(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            await ComposeControl.StartAsync(ErpAdapterContainer);
+        }
+
+        var record = await _stack.WaitForErpRecordAsync(orderId, TimeSpan.FromMinutes(3));
+        AssertIsTheErpRecordOf(record, await _stack.OrderAsync(orderId));
+        Assert.Equal("Completed", await _stack.StatusAsync(orderId));
+    }
+
+    private const string ErpAdapterContainer = "mesh-loom-legacy-erp-adapter";
+
+    /// <summary>The ERP record lands shortly after Completed (a queue hop and one POST).</summary>
+    private static readonly TimeSpan ErpArrival = TimeSpan.FromSeconds(60);
+
+    /// <summary>The mapping of section 20, checked against the order as Orders.Api reports it.</summary>
+    private static void AssertIsTheErpRecordOf(JsonElement record, JsonElement order)
+    {
+        Assert.Equal(
+            ["CUST_NM", "ORDR_DT", "ORDR_ID", "STAT_CD", "TOT_AMT"],
+            record.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(order.GetProperty("orderId").GetGuid().ToString("D"), record.GetProperty("ORDR_ID").GetString());
+        Assert.Equal("E2E Tester", record.GetProperty("CUST_NM").GetString());
+        Assert.Equal(order.GetProperty("totalAmount").GetDecimal(), record.GetProperty("TOT_AMT").GetDecimal());
+        Assert.Equal(
+            order.GetProperty("createdAt").GetDateTimeOffset().UtcDateTime.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture),
+            record.GetProperty("ORDR_DT").GetString());
+        Assert.Equal("CMPL", record.GetProperty("STAT_CD").GetString());
+        Assert.DoesNotContain("Secret Lane", record.GetRawText());
     }
 
     public void Dispose() => _stack.Dispose();

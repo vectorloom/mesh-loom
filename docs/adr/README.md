@@ -49,6 +49,10 @@ Why mesh-loom is built the way it is, one decision per file, in [MADR](https://a
 - [0025](0025-service-bus-emulator-as-tested.md) The Service Bus emulator: send-only on queues (topics hang), scheduled-message cancel ignored, runtime queue creation unreliable, `mssql/server` instead of `azure-sql-edge`, the Durable app lease.
 - [0026](0026-event-grid-emulator-as-tested.md) The Event Grid emulator: delivery count stuck at 1, no lock expiry, no dead-letter, in memory only, `traceparent` kept.
 
+## Enterprise integration
+
+- [0030](0030-erp-anti-corruption-layer.md) Completed orders reach the ERP through a fire-and-forget command after `Completed` and our own anti-corruption layer (`Workers.Erp`), not a saga step or an Event Grid subscriber.
+
 ## Supply chain and build
 
 - [0027](0027-pin-every-image-and-cdn-asset.md) Every image pinned as `tag@sha256` and every CDN asset with SRI, guarded by tests, kept current by Renovate's lockstep groups; the three incidents behind the rule.
