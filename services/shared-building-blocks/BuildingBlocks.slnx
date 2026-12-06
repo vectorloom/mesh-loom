@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/BuildingBlocks.Data/BuildingBlocks.Data.csproj" />
     <Project Path="src/BuildingBlocks.Messaging/BuildingBlocks.Messaging.csproj" />
     <Project Path="src/BuildingBlocks.Observability/BuildingBlocks.Observability.csproj" />
     <Project Path="src/BuildingBlocks.ServiceAuth/BuildingBlocks.ServiceAuth.csproj" />
@@ -7,6 +8,7 @@
     <Project Path="src/Processing.Rules/Processing.Rules.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/BuildingBlocks.Data.Tests/BuildingBlocks.Data.Tests.csproj" />
     <Project Path="tests/BuildingBlocks.Messaging.Tests/BuildingBlocks.Messaging.Tests.csproj" />
     <Project Path="tests/BuildingBlocks.Observability.Tests/BuildingBlocks.Observability.Tests.csproj" />
     <Project Path="tests/BuildingBlocks.ServiceAuth.Tests/BuildingBlocks.ServiceAuth.Tests.csproj" />

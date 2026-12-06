@@ -53,6 +53,10 @@ Why mesh-loom is built the way it is, one decision per file, in [MADR](https://a
 
 - [0030](0030-erp-anti-corruption-layer.md) Completed orders reach the ERP through a fire-and-forget command after `Completed` and our own anti-corruption layer (`Workers.Erp`), not a saga step or an Event Grid subscriber.
 
+## Data
+
+- [0031](0031-retry-only-deadlocks.md) SQL Server deadlocks (1205) are retried by one shared EF Core execution strategy; connection errors and timeouts are not, since a write's commit outcome is unknown after them.
+
 ## Supply chain and build
 
 - [0027](0027-pin-every-image-and-cdn-asset.md) Every image pinned as `tag@sha256` and every CDN asset with SRI, guarded by tests, kept current by Renovate's lockstep groups; the three incidents behind the rule.

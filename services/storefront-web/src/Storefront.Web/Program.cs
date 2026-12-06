@@ -1,3 +1,4 @@
+using BuildingBlocks.Data;
 using BuildingBlocks.Messaging.Workers;
 using BuildingBlocks.Observability;
 using FluentValidation;
@@ -22,8 +23,12 @@ builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<BffExceptionHandler>();
 
 // --- Customers: ASP.NET Core Identity (cookie auth) in the StorefrontIdentity database ---
+// Milestone 7c (ADR 0031): a deadlock victim (SQL Server 1205) is retried, nothing else; a
+// connection error or timeout leaves a write's outcome unknown, so it surfaces instead.
 builder.Services.AddDbContext<StorefrontIdentityDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("StorefrontIdentity")));
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("StorefrontIdentity"),
+        sql => sql.RetryDeadlocks(builder.Configuration)));
 builder.Services
     .AddIdentity<IdentityUser, IdentityRole>(options =>
     {

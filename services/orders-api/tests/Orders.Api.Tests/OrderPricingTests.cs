@@ -59,15 +59,21 @@ public class OrderPricingTests(OrdersApiFixture fixture)
         var mediator = scope.ServiceProvider.GetRequiredService<ISender>();
         var customer = NewCustomer();
         var line = fixture.Inventory.Line(40m) with { UnitPrice = 39.99m };
-        await using var transaction = await db.Database.BeginTransactionAsync();
+        // Milestone 7c: EF Core refuses a user-initiated transaction under the app's retrying
+        // execution strategy unless it runs inside the strategy, which then retries the whole unit.
+        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync();
 
-        await Assert.ThrowsAsync<PriceChangedException>(() => mediator.Send(new CreateOrderCommand(Request(customer, line), OrdersApiFixture.PartnerClientId)));
+            await Assert.ThrowsAsync<PriceChangedException>(() => mediator.Send(new CreateOrderCommand(Request(customer, line), OrdersApiFixture.PartnerClientId)));
 
-        Assert.Equal(0, await db.Orders.CountAsync(o => o.CustomerId == customer));
-        Assert.Equal(0, await db.Set<OutboxMessage>().CountAsync(m => m.Body.Contains(customer)));
-        Assert.Equal(0, await db.EventGridOutboxMessages.CountAsync(m => m.PayloadJson.Contains(customer)));
-        Assert.DoesNotContain(db.ChangeTracker.Entries(), e => e.State != EntityState.Unchanged);
-        await transaction.RollbackAsync();
+            Assert.Equal(0, await db.Orders.CountAsync(o => o.CustomerId == customer));
+            Assert.Equal(0, await db.Set<OutboxMessage>().CountAsync(m => m.Body.Contains(customer)));
+            Assert.Equal(0, await db.EventGridOutboxMessages.CountAsync(m => m.PayloadJson.Contains(customer)));
+            Assert.DoesNotContain(db.ChangeTracker.Entries(), e => e.State != EntityState.Unchanged);
+            await transaction.RollbackAsync();
+        });
     }
 
     [Fact]

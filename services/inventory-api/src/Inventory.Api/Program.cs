@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using BuildingBlocks.Data;
 using BuildingBlocks.Observability;
 using BuildingBlocks.ServiceAuth;
 using FluentValidation;
@@ -16,8 +17,12 @@ builder.AddObservability("Inventory.Api");
 
 builder.Services.AddProblemDetails();
 
+// Milestone 7c (ADR 0031): a deadlock victim (SQL Server 1205) is retried, nothing else; a
+// connection error or timeout leaves a write's outcome unknown, so it surfaces instead.
 builder.Services.AddDbContext<InventoryDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("InventoryDb")));
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("InventoryDb"),
+        sql => sql.RetryDeadlocks(builder.Configuration)));
 
 builder.Services.AddScoped<ReservationService>();
 builder.Services.AddValidatorsFromAssemblyContaining<ReserveStockRequestValidator>();

@@ -1,3 +1,4 @@
+using BuildingBlocks.Data;
 using System.Text;
 using Asp.Versioning;
 using Azure;
@@ -37,8 +38,12 @@ builder.AddObservability("Orders.Api");
 
 builder.Services.AddProblemDetails();
 
+// Milestone 7c (ADR 0031): a deadlock victim (SQL Server 1205) is retried, nothing else; a
+// connection error or timeout leaves a write's outcome unknown, so it surfaces instead.
 builder.Services.AddDbContext<OrdersDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("OrdersDb")));
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("OrdersDb"),
+        sql => sql.RetryDeadlocks(builder.Configuration)));
 
 builder.Services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblyContaining<Program>());
 builder.Services.AddTransient(typeof(MediatR.IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
