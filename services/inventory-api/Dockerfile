@@ -16,11 +16,13 @@ COPY services/inventory-api/src/Inventory.Contracts/Inventory.Contracts.csproj s
 COPY services/inventory-api/src/Inventory.Infrastructure/Inventory.Infrastructure.csproj services/inventory-api/src/Inventory.Infrastructure/
 COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/BuildingBlocks.ServiceAuth.csproj services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/BuildingBlocks.Observability.csproj services/shared-building-blocks/src/BuildingBlocks.Observability/
+COPY services/shared-building-blocks/src/BuildingBlocks.Data/BuildingBlocks.Data.csproj services/shared-building-blocks/src/BuildingBlocks.Data/
 RUN dotnet restore services/inventory-api/src/Inventory.Api/Inventory.Api.csproj
 
 COPY services/inventory-api/src/ services/inventory-api/src/
 COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/ services/shared-building-blocks/src/BuildingBlocks.Observability/
+COPY services/shared-building-blocks/src/BuildingBlocks.Data/ services/shared-building-blocks/src/BuildingBlocks.Data/
 RUN dotnet publish services/inventory-api/src/Inventory.Api/Inventory.Api.csproj -c Release -o /app
 
 # Pinned (Milestone 6 part 5b): the 10.0.15 runtime, which carries the shared framework's patched

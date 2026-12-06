@@ -55,18 +55,24 @@ public class FraudCheckTests(OrdersApiFixture fixture)
         var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
         var mediator = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        await using var transaction = await db.Database.BeginTransactionAsync();
+        // Milestone 7c: EF Core refuses a user-initiated transaction under the app's retrying
+        // execution strategy unless it runs inside the strategy, which then retries the whole unit.
+        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync();
 
-        var flagged = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), HighValue)))).Order;
-        var normal = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), 50m)))).Order;
+            var flagged = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), HighValue)))).Order;
+            var normal = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer(), 50m)))).Order;
 
-        Assert.Equal("PendingReview", flagged.Status);
-        Assert.Equal("Pending", normal.Status);
-        Assert.Equal(0, await CountServiceBusOutboxRowsAsync(db, flagged.OrderId));
-        Assert.Equal(1, await CountServiceBusOutboxRowsAsync(db, normal.OrderId));
-        Assert.Equal(1, await db.EventGridOutboxMessages.CountAsync(m => m.PayloadJson.Contains(flagged.OrderId.ToString())));
+            Assert.Equal("PendingReview", flagged.Status);
+            Assert.Equal("Pending", normal.Status);
+            Assert.Equal(0, await CountServiceBusOutboxRowsAsync(db, flagged.OrderId));
+            Assert.Equal(1, await CountServiceBusOutboxRowsAsync(db, normal.OrderId));
+            Assert.Equal(1, await db.EventGridOutboxMessages.CountAsync(m => m.PayloadJson.Contains(flagged.OrderId.ToString())));
 
-        await transaction.RollbackAsync();
+            await transaction.RollbackAsync();
+        });
     }
 
     [Fact]

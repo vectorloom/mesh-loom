@@ -20,6 +20,7 @@ COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/BuildingBloc
 COPY services/shared-building-blocks/src/Integration.EventBus/Integration.EventBus.csproj services/shared-building-blocks/src/Integration.EventBus/
 COPY services/shared-building-blocks/src/Processing.Rules/Processing.Rules.csproj services/shared-building-blocks/src/Processing.Rules/
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/BuildingBlocks.Observability.csproj services/shared-building-blocks/src/BuildingBlocks.Observability/
+COPY services/shared-building-blocks/src/BuildingBlocks.Data/BuildingBlocks.Data.csproj services/shared-building-blocks/src/BuildingBlocks.Data/
 RUN dotnet restore services/orders-api/src/Orders.Api/Orders.Api.csproj
 
 COPY services/orders-api/src/ services/orders-api/src/
@@ -29,6 +30,7 @@ COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/sh
 COPY services/shared-building-blocks/src/Integration.EventBus/ services/shared-building-blocks/src/Integration.EventBus/
 COPY services/shared-building-blocks/src/Processing.Rules/ services/shared-building-blocks/src/Processing.Rules/
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/ services/shared-building-blocks/src/BuildingBlocks.Observability/
+COPY services/shared-building-blocks/src/BuildingBlocks.Data/ services/shared-building-blocks/src/BuildingBlocks.Data/
 RUN dotnet publish services/orders-api/src/Orders.Api/Orders.Api.csproj -c Release -o /app
 
 # Pinned (Milestone 6 part 5b): the 10.0.15 runtime, which carries the shared framework's patched

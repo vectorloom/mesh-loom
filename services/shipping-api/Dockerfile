@@ -12,11 +12,13 @@ COPY services/shipping-api/src/Shipping.Contracts/Shipping.Contracts.csproj serv
 COPY services/shipping-api/src/Shipping.Infrastructure/Shipping.Infrastructure.csproj services/shipping-api/src/Shipping.Infrastructure/
 COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/BuildingBlocks.ServiceAuth.csproj services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/BuildingBlocks.Observability.csproj services/shared-building-blocks/src/BuildingBlocks.Observability/
+COPY services/shared-building-blocks/src/BuildingBlocks.Data/BuildingBlocks.Data.csproj services/shared-building-blocks/src/BuildingBlocks.Data/
 RUN dotnet restore services/shipping-api/src/Shipping.Api/Shipping.Api.csproj
 
 COPY services/shipping-api/src/ services/shipping-api/src/
 COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/ services/shared-building-blocks/src/BuildingBlocks.Observability/
+COPY services/shared-building-blocks/src/BuildingBlocks.Data/ services/shared-building-blocks/src/BuildingBlocks.Data/
 RUN dotnet publish services/shipping-api/src/Shipping.Api/Shipping.Api.csproj -c Release -o /app
 
 # Pinned (Milestone 6 part 5b): the 10.0.15 runtime, which carries the shared framework's patched

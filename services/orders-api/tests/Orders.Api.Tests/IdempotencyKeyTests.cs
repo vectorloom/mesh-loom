@@ -199,6 +199,7 @@ public class IdempotencyKeyTests(OrdersApiFixture fixture)
             });
             return await db.SaveChangesAsync();
         });
+        var duplicateKeyFailuresBefore = DuplicateKeyFailures();
         HttpResponseMessage response;
         try
         {
@@ -212,6 +213,9 @@ public class IdempotencyKeyTests(OrdersApiFixture fixture)
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.True(response.Headers.Contains(IdempotencyOptions.ReplayedHeaderName));
         Assert.Equal(winnerBody, await response.Content.ReadAsStringAsync());
+        // Milestone 7c: the losing insert ran once. 2627 isn't retryable under the deadlock-only
+        // execution strategy (ADR 0031), so the violation reached the handler's catch at once.
+        Assert.Equal(1, DuplicateKeyFailures() - duplicateKeyFailuresBefore);
         Assert.Equal($"/v1/orders/{winner.OrderId}", response.Headers.Location?.ToString());
         // Only the winner's order: the loser's order and both its outbox rows were rolled back.
         Assert.Equal(winner.OrderId, Assert.Single(await fixture.WithDbContextAsync(db => db.Orders.Where(o => o.CustomerId == request.CustomerId).Select(o => o.Id).ToListAsync())));
@@ -337,6 +341,10 @@ public class IdempotencyKeyTests(OrdersApiFixture fixture)
     private static string NewCustomer() => $"idem-{Guid.NewGuid():N}";
 
     private static string NewKey() => Guid.NewGuid().ToString();
+
+    /// <summary>App INSERT batches that failed with a duplicate key on IdempotencyKeys, so far.</summary>
+    private int DuplicateKeyFailures() => fixture.SqlCommands.Failures.Count(f =>
+        f.Number is 2627 or 2601 && f.CommandText.Contains("INSERT INTO [IdempotencyKeys]", StringComparison.Ordinal));
 
     private static async Task<HttpResponseMessage> PostAsync(HttpClient client, CreateOrderRequest request, string key)
     {

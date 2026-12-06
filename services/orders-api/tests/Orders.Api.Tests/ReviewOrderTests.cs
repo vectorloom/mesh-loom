@@ -62,22 +62,28 @@ public class ReviewOrderTests(OrdersApiFixture fixture)
         var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
         var mediator = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        await using var transaction = await db.Database.BeginTransactionAsync();
+        // Milestone 7c: EF Core refuses a user-initiated transaction under the app's retrying
+        // execution strategy unless it runs inside the strategy, which then retries the whole unit.
+        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync();
 
-        var approved = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer())))).Order;
-        var rejected = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer())))).Order;
-        Assert.Equal("PendingReview", approved.Status);
-        Assert.Equal("PendingReview", rejected.Status);
+            var approved = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer())))).Order;
+            var rejected = (await mediator.Send(new CreateOrderCommand(Request(NewCustomer())))).Order;
+            Assert.Equal("PendingReview", approved.Status);
+            Assert.Equal("PendingReview", rejected.Status);
 
-        Assert.Equal("Pending", (await mediator.Send(new ReviewOrderCommand(approved.OrderId, ReviewDecision.Approve, null)))!.Status);
-        Assert.Equal("Pending", (await mediator.Send(new ReviewOrderCommand(approved.OrderId, ReviewDecision.Approve, null)))!.Status);
-        Assert.Equal("Failed", (await mediator.Send(new ReviewOrderCommand(rejected.OrderId, ReviewDecision.Reject, "Card reported stolen.")))!.Status);
-        Assert.Equal("Failed", (await mediator.Send(new ReviewOrderCommand(rejected.OrderId, ReviewDecision.Reject, null)))!.Status);
+            Assert.Equal("Pending", (await mediator.Send(new ReviewOrderCommand(approved.OrderId, ReviewDecision.Approve, null)))!.Status);
+            Assert.Equal("Pending", (await mediator.Send(new ReviewOrderCommand(approved.OrderId, ReviewDecision.Approve, null)))!.Status);
+            Assert.Equal("Failed", (await mediator.Send(new ReviewOrderCommand(rejected.OrderId, ReviewDecision.Reject, "Card reported stolen.")))!.Status);
+            Assert.Equal("Failed", (await mediator.Send(new ReviewOrderCommand(rejected.OrderId, ReviewDecision.Reject, null)))!.Status);
 
-        Assert.Equal(1, await CountServiceBusOutboxRowsAsync(db, approved.OrderId));
-        Assert.Equal(0, await CountServiceBusOutboxRowsAsync(db, rejected.OrderId));
+            Assert.Equal(1, await CountServiceBusOutboxRowsAsync(db, approved.OrderId));
+            Assert.Equal(0, await CountServiceBusOutboxRowsAsync(db, rejected.OrderId));
 
-        await transaction.RollbackAsync();
+            await transaction.RollbackAsync();
+        });
     }
 
     [Fact]

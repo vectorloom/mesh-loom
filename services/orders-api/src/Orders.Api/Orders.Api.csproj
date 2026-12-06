@@ -30,6 +30,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\..\shared-building-blocks\src\BuildingBlocks.Data\BuildingBlocks.Data.csproj" />
     <ProjectReference Include="..\..\..\shared-building-blocks\src\BuildingBlocks.Observability\BuildingBlocks.Observability.csproj" />
     <ProjectReference Include="..\Orders.Contracts\Orders.Contracts.csproj" />
     <!-- Milestone 6b: the DTOs of Inventory.Api's product reads, for re-pricing orders. -->

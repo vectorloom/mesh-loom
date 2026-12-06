@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Orders.Api.Pricing;
 using Orders.Infrastructure;
@@ -93,6 +94,10 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
     /// <summary>Milestone 7: every Serilog event the host writes (the FraudCheck flag's log lines).</summary>
     public LogEventCapture Logs { get; } = new();
 
+    /// <summary>Milestone 7c: a command interceptor on the host's OrdersDbContext, inert unless a
+    /// test arms it (the forced deadlock; counting a statement's failed attempts).</summary>
+    public SqlCommandHooks SqlCommands { get; } = new();
+
     /// <summary>The namespace topic Orders.Api publishes to, with the same two subscriptions as
     /// infra/eventgrid-config: a pull (queue) subscription, as Workers.Notification consumes it,
     /// and a push subscription to <see cref="WebhookReceiver"/>, standing in for analytics.</summary>
@@ -148,6 +153,7 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         {
             services.AddHttpClient<InventoryApiClient>().ConfigurePrimaryHttpMessageHandler(() => Inventory);
             services.AddSingleton<ILogEventSink>(Logs);
+            services.ConfigureDbContext<OrdersDbContext>(options => options.AddInterceptors(SqlCommands));
         });
     }
 
@@ -171,28 +177,22 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
     /// A test's checks run while the app's background services (the Event Grid outbox dispatcher,
     /// MassTransit's outbox delivery) update the same rows, so SQL Server can pick the test's own
     /// query as a deadlock victim (error 1205; seen on 2022-CU27-GDR2 in
-    /// <c>ConcurrentDuplicates_PlaceExactlyOneOrder_AndTheRestReplayIt</c>'s outbox count). That says
-    /// nothing about the app, so the action is run again in a fresh scope, as SQL Server advises.
-    /// Safe for the writes done here too: each is a single SaveChanges, one transaction, which the
-    /// deadlock rolled back whole.
+    /// <c>ConcurrentDuplicates_PlaceExactlyOneOrder_AndTheRestReplayIt</c>'s outbox count). Since
+    /// Milestone 7c this context is the app's own, with its deadlock-retrying execution strategy
+    /// (ADR 0031), which runs each query or SaveChanges again after a 1205; Milestone 7b's retry
+    /// loop here is gone.
     /// </para>
     /// </summary>
     public async Task<TResult> WithDbContextAsync<TResult>(Func<OrdersDbContext, Task<TResult>> action)
     {
-        for (var attempt = 1; ; attempt++)
-        {
-            using var scope = Services.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
-            try
-            {
-                return await action(db);
-            }
-            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 1205 && attempt < 3)
-            {
-                await Task.Delay(100 * attempt);
-            }
-        }
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
+        return await action(db);
     }
+
+    /// <summary>The connection string of the Orders database the host uses, for a test that needs
+    /// a connection of its own outside the app (Milestone 7c's deadlock tests).</summary>
+    public string OrdersDbConnectionString => _sqlContainer.GetConnectionString();
 
     /// <summary>An HttpClient carrying a client-credentials bearer token for the
     /// <see cref="PartnerClientId"/> client -- the /v1/orders route group is protected by the
