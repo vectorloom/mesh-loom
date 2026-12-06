@@ -42,7 +42,7 @@ public partial class ComposeImagesAreAllPinnedTests
 
     [Theory]
     [InlineData("datalust/seq:2026.1.17526" + Digest, true)]
-    [InlineData("mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04" + Digest, true)]
+    [InlineData("mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04" + Digest, true)]
     [InlineData("localhost:5000/team/image:1.2.3" + Digest, true)]
     [InlineData("datalust/seq:2026.1.17526", false)]
     [InlineData("datalust/seq" + Digest, false)]
