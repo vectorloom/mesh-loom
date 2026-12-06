@@ -9,10 +9,12 @@ COPY Directory.Build.props Directory.Packages.props global.json ./
 COPY services/legacy-erp-adapter/src/LegacyErp.Adapter/LegacyErp.Adapter.csproj services/legacy-erp-adapter/src/LegacyErp.Adapter/
 COPY services/legacy-erp-adapter/src/LegacyErp.Contracts/LegacyErp.Contracts.csproj services/legacy-erp-adapter/src/LegacyErp.Contracts/
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/BuildingBlocks.Observability.csproj services/shared-building-blocks/src/BuildingBlocks.Observability/
+COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/BuildingBlocks.ServiceAuth.csproj services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 RUN dotnet restore services/legacy-erp-adapter/src/LegacyErp.Adapter/LegacyErp.Adapter.csproj
 
 COPY services/legacy-erp-adapter/src/ services/legacy-erp-adapter/src/
 COPY services/shared-building-blocks/src/BuildingBlocks.Observability/ services/shared-building-blocks/src/BuildingBlocks.Observability/
+COPY services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/ services/shared-building-blocks/src/BuildingBlocks.ServiceAuth/
 RUN dotnet publish services/legacy-erp-adapter/src/LegacyErp.Adapter/LegacyErp.Adapter.csproj -c Release -o /app
 
 # Pinned (Milestone 6 part 5b): the 10.0.15 runtime, which carries the shared framework's patched

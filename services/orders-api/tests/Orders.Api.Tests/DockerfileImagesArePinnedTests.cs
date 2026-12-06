@@ -21,8 +21,8 @@ public partial class DockerfileImagesArePinnedTests
     {
         var froms = DockerfileFroms();
 
-        // 13 since Milestone 7 (services/api-gateway).
-        Assert.Equal(13, froms.Select(f => f.Dockerfile).Distinct().Count());
+        // 13 since Milestone 7 (services/api-gateway), 14 since Milestone 7b (services/workers-erp).
+        Assert.Equal(14, froms.Select(f => f.Dockerfile).Distinct().Count());
         Assert.All(froms, from => Assert.True(IsExactVersion(from.Image), $"{from.Dockerfile}: FROM {from.Image} isn't pinned as <image>:<exact version>@sha256:<digest>."));
     }
 
@@ -34,7 +34,7 @@ public partial class DockerfileImagesArePinnedTests
             .RootElement.GetProperty("sdk").GetProperty("version").GetString();
 
         var sdkTags = froms.Where(f => f.Image.StartsWith("mcr.microsoft.com/dotnet/sdk:", StringComparison.Ordinal)).ToList();
-        Assert.Equal(13, sdkTags.Count);
+        Assert.Equal(14, sdkTags.Count);
         Assert.All(sdkTags, from => Assert.Equal($"mcr.microsoft.com/dotnet/sdk:{sdk}", WithoutDigest(from.Image)));
 
         var runtimeTags = froms.Where(f => f.Image.StartsWith("mcr.microsoft.com/dotnet/aspnet:", StringComparison.Ordinal)).Select(f => f.Image).Distinct().ToList();

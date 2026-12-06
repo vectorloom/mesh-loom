@@ -32,6 +32,7 @@ public sealed class OrderFulfillmentSagaTests
                 "activity:SendChargePayment", "wait:PaymentResult", "status:PaymentCharged",
                 "activity:SendArrangeShipment", "wait:ShipmentResult", "status:Shipped",
                 "status:Completed",
+                "activity:SendSubmitOrderToErp", // Milestone 7b: fire and forget, nothing awaited after it
             ],
             context.Journal);
         Assert.Equal(new FulfillmentOutcome("Completed", null, "FSC555000111222"), outcome);

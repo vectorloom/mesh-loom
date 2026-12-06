@@ -166,12 +166,32 @@ public class OrdersApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
     }
 
     /// <summary>Runs <paramref name="action"/> against a fresh, DI-resolved DbContext scoped to
-    /// the running application, and disposes the scope afterward.</summary>
+    /// the running application, and disposes the scope afterward.
+    /// <para>
+    /// A test's checks run while the app's background services (the Event Grid outbox dispatcher,
+    /// MassTransit's outbox delivery) update the same rows, so SQL Server can pick the test's own
+    /// query as a deadlock victim (error 1205; seen on 2022-CU27-GDR2 in
+    /// <c>ConcurrentDuplicates_PlaceExactlyOneOrder_AndTheRestReplayIt</c>'s outbox count). That says
+    /// nothing about the app, so the action is run again in a fresh scope, as SQL Server advises.
+    /// Safe for the writes done here too: each is a single SaveChanges, one transaction, which the
+    /// deadlock rolled back whole.
+    /// </para>
+    /// </summary>
     public async Task<TResult> WithDbContextAsync<TResult>(Func<OrdersDbContext, Task<TResult>> action)
     {
-        using var scope = Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
-        return await action(db);
+        for (var attempt = 1; ; attempt++)
+        {
+            using var scope = Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
+            try
+            {
+                return await action(db);
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 1205 && attempt < 3)
+            {
+                await Task.Delay(100 * attempt);
+            }
+        }
     }
 
     /// <summary>An HttpClient carrying a client-credentials bearer token for the

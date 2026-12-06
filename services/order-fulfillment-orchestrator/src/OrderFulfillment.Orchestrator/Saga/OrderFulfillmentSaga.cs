@@ -15,6 +15,8 @@ namespace OrderFulfillment.Orchestrator.Saga;
 /// (the charge may land late). Either ends Compensated.</item>
 /// <item>ArrangeShipment → Shipped. A failure or timeout refunds and releases; Compensated.</item>
 /// <item>Completed.</item>
+/// <item>Milestone 7b: SubmitOrderToErp to erp-queue, fire and forget. Never for a Failed or
+/// Compensated order, and nothing waits for it.</item>
 /// </list>
 /// <para>
 /// Deterministic, as an orchestrator must be: no I/O, clock or configuration reads outside
@@ -62,6 +64,8 @@ public static class OrderFulfillmentSaga
         private readonly DateTime _startedAtUtc = context.CurrentUtcDateTime;
 
         private string? _timedOutStep;
+
+        private bool _finalStatusApplied;
 
         private Guid OrderId => _input.OrderId;
 
@@ -132,7 +136,65 @@ public static class OrderFulfillmentSaga
             // 4. Complete. A real system would complete on a delivery confirmation from the
             // carrier (another external event, with a much longer timeout); here it immediately
             // follows Shipped.
-            return await FinishAsync(Completed, reason: null, reasonCode: null, shipment.TrackingNumber);
+            var completed = await FinishAsync(Completed, reason: null, reasonCode: null, shipment.TrackingNumber);
+
+            // 5. Milestone 7b: hand the completed order to the ERP, fire and forget (docs/adr/0030).
+            // Only here, so a Failed or Compensated order never reaches it. Appended after the last
+            // awaited step, so an instance started before 7b replays its history unchanged and
+            // simply calls this when it gets here.
+            await SubmitToErpAsync();
+            return completed;
+        }
+
+        /// <summary>
+        /// Sends SubmitOrderToErp to erp-queue and waits for nothing else: the ERP can never delay,
+        /// fail or compensate an order. Skipped when Orders.Api refused the Completed status (the
+        /// order was changed by hand and isn't Completed). A send that still fails after the
+        /// activity's retries is logged as the alertable ErpSubmissionNotSent and the saga finishes
+        /// normally; the order stays Completed and the runbook (docs/architecture.md section 10)
+        /// has the resend.
+        /// </summary>
+        private async Task SubmitToErpAsync()
+        {
+            if (!_finalStatusApplied)
+            {
+                _log.LogWarning("Not submitting order {OrderId} to the ERP: Orders.Api refused the Completed status.", OrderId);
+                return;
+            }
+
+            var submission = new ErpSubmission(
+                OrderId,
+                _input.CustomerId,
+                _input.RecipientName!,
+                _input.TotalAmount,
+                // An instance started before 7b has no order date in its input: its own start, a
+                // few seconds after the order was placed, is the closest it knows.
+                _input.OrderedAtUtc ?? new DateTimeOffset(DateTime.SpecifyKind(_startedAtUtc, DateTimeKind.Utc)),
+                new DateTimeOffset(DateTime.SpecifyKind(context.CurrentUtcDateTime, DateTimeKind.Utc)),
+                _input.Lines);
+            try
+            {
+                await context.CallActivityAsync(FulfillmentActivities.SendSubmitOrderToErp, submission, ActivityRetry);
+            }
+            catch (TaskFailedException ex)
+            {
+                _log.LogError(
+                    SagaLogEvents.ErpSubmissionNotSent,
+                    "ErpSubmissionNotSent: SubmitOrderToErp for order {OrderId} could not be sent after its retries ({Error}). The order stays Completed; resend the command by hand (runbook, docs/architecture.md section 10).",
+                    OrderId,
+                    ex.FailureDetails.ErrorMessage);
+
+                // The metric is recorded in an activity, like every saga metric: the orchestrator
+                // function replays and must record nothing itself.
+                try
+                {
+                    await context.CallActivityAsync(FulfillmentActivities.RecordErpSubmissionNotSent, OrderId);
+                }
+                catch (TaskFailedException)
+                {
+                    // Only a metric; the alert above is already logged.
+                }
+            }
         }
 
         /// <summary>
@@ -255,14 +317,15 @@ public static class OrderFulfillmentSaga
         /// text, while <paramref name="reason"/> (internal detail) is only logged.</param>
         private async Task<FulfillmentOutcome> FinishAsync(string status, string? reason, string? reasonCode, string? trackingNumber = null, bool compensationFailed = false)
         {
-            await SetStatusAsync(status, reason, reasonCode, final: new SagaEnding(_startedAtUtc, _timedOutStep, compensationFailed));
+            _finalStatusApplied = await SetStatusAsync(status, reason, reasonCode, final: new SagaEnding(_startedAtUtc, _timedOutStep, compensationFailed));
             Progress(status);
             _log.LogInformation(SagaLogEvents.SagaFinished, "SagaFinished: order {OrderId} ended {Status}. Reason: {Reason}", OrderId, status, reason);
             return new FulfillmentOutcome(status, reason, trackingNumber);
         }
 
         /// <param name="final">Only with the saga's final status: what the business metrics need.</param>
-        private async Task SetStatusAsync(string status, string? reason, string? reasonCode = null, string? trackingNumber = null, SagaEnding? final = null)
+        /// <returns>False when Orders.Api refused the transition (422).</returns>
+        private async Task<bool> SetStatusAsync(string status, string? reason, string? reasonCode = null, string? trackingNumber = null, SagaEnding? final = null)
         {
             bool applied;
             try
@@ -302,6 +365,8 @@ public static class OrderFulfillmentSaga
                     OrderId,
                     status);
             }
+
+            return applied;
         }
 
         /// <summary>The instance's custom status, shown by the status endpoint while it runs.</summary>
@@ -350,3 +415,19 @@ public sealed record OrderStatusChange(
     DateTime? SagaStartedAtUtc = null,
     string? TimedOutStep = null,
     bool CompensationFailed = false);
+
+/// <summary>
+/// The SendSubmitOrderToErp activity's input (Milestone 7b): only what the ERP command carries, so
+/// the activity's history entry holds no shipping address and no payment token.
+/// </summary>
+/// <param name="CustomerName">The order's recipient name.</param>
+/// <param name="OrderedAtUtc">From the input; the saga's start time for an instance started before 7b.</param>
+/// <param name="CompletedAtUtc">The orchestration's time right after the Completed status update.</param>
+public sealed record ErpSubmission(
+    Guid OrderId,
+    string CustomerId,
+    string CustomerName,
+    decimal TotalAmount,
+    DateTimeOffset OrderedAtUtc,
+    DateTimeOffset CompletedAtUtc,
+    IReadOnlyList<FulfillmentLine> Lines);

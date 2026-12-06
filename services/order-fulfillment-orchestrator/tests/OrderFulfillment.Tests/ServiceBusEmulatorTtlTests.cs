@@ -57,17 +57,27 @@ public sealed class ServiceBusEmulatorTtlTests(ServiceBusEmulatorFixture fixture
         Assert.Equal("TTLExpiredException", deadLettered.DeadLetterReason);
     }
 
+    /// <summary>
+    /// The command queues' settings, read back through the management API. Config.json sets
+    /// DeadLetteringOnMessageExpiration, so an expired forward command lands in the DLQ, where the
+    /// runbook says to discard it, instead of vanishing without a trace. erp-queue (Milestone 7b)
+    /// has the same settings: its command carries no time-to-live of its own, but one left
+    /// unconsumed past the queue's default (55 minutes, e.g. Workers.Erp down that long) is
+    /// dead-lettered too, where the runbook says to resubmit it, rather than lost.
+    /// </summary>
     [Theory]
     [InlineData("inventory-queue")]
     [InlineData("payment-queue")]
     [InlineData("shipping-queue")]
-    public async Task ForwardCommandQueues_DeadLetterExpiredMessages(string queue)
+    [InlineData("erp-queue")]
+    public async Task CommandQueues_DeadLetterExpiredMessages_WithTheSharedSettings(string queue)
     {
-        // Config.json sets it, so an expired forward command lands in the DLQ, where the runbook
-        // says to discard it, instead of vanishing without a trace.
         var properties = (await new ServiceBusAdministrationClient(fixture.AdminConnectionString).GetQueueAsync(queue)).Value;
 
         Assert.True(properties.DeadLetteringOnMessageExpiration);
+        Assert.Equal(5, properties.MaxDeliveryCount);
+        Assert.Equal(TimeSpan.FromMinutes(1), properties.LockDuration);
+        Assert.Equal(TimeSpan.FromMinutes(55), properties.DefaultMessageTimeToLive);
     }
 
     /// <summary>

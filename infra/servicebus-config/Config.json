@@ -32,6 +32,15 @@
             }
           },
           {
+            "Name": "erp-queue",
+            "Properties": {
+              "MaxDeliveryCount": 5,
+              "DeadLetteringOnMessageExpiration": true,
+              "DefaultMessageTimeToLive": "PT55M",
+              "LockDuration": "PT1M"
+            }
+          },
+          {
             "Name": "fulfillment-replies",
             "Properties": {
               "MaxDeliveryCount": 5,

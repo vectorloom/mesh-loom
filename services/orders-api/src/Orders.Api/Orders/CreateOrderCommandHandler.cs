@@ -140,7 +140,8 @@ public class CreateOrderCommandHandler(
             PaymentMethodToken: null,
             order.RecipientName,
             order.ShippingAddress,
-            RequiresReview: fraudCheckResult.RequiresReview);
+            RequiresReview: fraudCheckResult.RequiresReview,
+            OrderedAtUtc: order.CreatedAt);
 
         // Enqueues into both outboxes (MassTransit's for Service Bus, EventGridOutboxMessages for
         // Event Grid) without touching the network -- the single SaveChangesAsync below commits

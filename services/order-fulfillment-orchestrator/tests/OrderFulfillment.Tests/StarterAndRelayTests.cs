@@ -34,9 +34,37 @@ public sealed class StarterAndRelayTests
         Assert.Equal(order.OrderId, fulfillment.OrderId);
         Assert.Equal(order.TotalAmount, fulfillment.TotalAmount);
         Assert.Equal(order.RecipientName, fulfillment.RecipientName);
-        Assert.Equal([new FulfillmentLine(order.Items[0].ProductId, order.Items[0].Quantity)], fulfillment.Lines);
+        Assert.Equal([new FulfillmentLine(order.Items[0].ProductId, order.Items[0].Quantity, order.Items[0].UnitPrice)], fulfillment.Lines);
         Assert.Equal(TimeSpan.FromMinutes(4), fulfillment.Timeouts.Step);
         Assert.DoesNotContain(order.PaymentMethodToken!, System.Text.Json.JsonSerializer.Serialize(fulfillment)); // Milestone 4b
+    }
+
+    /// <summary>Milestone 7b: the ERP record's order date is the order's own (OrderPlaced's
+    /// OrderedAtUtc), which for an order released from review is not the event's time.</summary>
+    [Fact]
+    public async Task TheInputCarriesTheOrdersDate_NotTheEventsTime()
+    {
+        var placedAt = new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.Zero);
+        var order = NewOrder() with { OccurredAtUtc = placedAt.AddDays(2), OrderedAtUtc = placedAt };
+
+        await Starter().StartAsync(_gateway, Envelope(order), CancellationToken.None);
+
+        var fulfillment = Assert.IsType<FulfillmentInput>(Assert.Single(_gateway.Scheduled).Input);
+        Assert.Equal(placedAt, fulfillment.OrderedAtUtc);
+    }
+
+    /// <summary>An OrderPlaced published before 7b has no OrderedAtUtc: its OccurredAtUtc stands in
+    /// (the same moment for an order that wasn't held for review).</summary>
+    [Fact]
+    public async Task AnOrderPlacedFromBefore7b_FallsBackToTheEventsTime()
+    {
+        var order = NewOrder();
+        Assert.Null(order.OrderedAtUtc);
+
+        await Starter().StartAsync(_gateway, Envelope(order), CancellationToken.None);
+
+        var fulfillment = Assert.IsType<FulfillmentInput>(Assert.Single(_gateway.Scheduled).Input);
+        Assert.Equal(order.OccurredAtUtc, fulfillment.OrderedAtUtc);
     }
 
     [Theory]

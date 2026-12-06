@@ -43,4 +43,11 @@ public static class SagaLogEvents
 
     /// <summary>The hourly purge of finished instances' history ran (Milestone 4b).</summary>
     public static readonly EventId SagaHistoryPurged = new(4210, nameof(SagaHistoryPurged));
+
+    /// <summary>
+    /// Milestone 7b: SubmitOrderToErp couldn't be sent even after the activity's retries. The saga
+    /// still finishes normally and the order stays Completed, but the ERP won't hear of it until
+    /// someone resends the command (docs/architecture.md section 10, the DLQ runbook). Alertable.
+    /// </summary>
+    public static readonly EventId ErpSubmissionNotSent = new(4211, nameof(ErpSubmissionNotSent));
 }

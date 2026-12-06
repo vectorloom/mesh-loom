@@ -11,14 +11,16 @@ namespace Storefront.Web.Tests.EndToEnd;
 /// </summary>
 public sealed partial class StorefrontEndToEndTests
 {
-    /// <summary>Every service an order that completes passes through. LegacyErp.Adapter and
-    /// Workers.Notification aren't here: nothing in the order flow calls the adapter, and the Event
-    /// Grid leg is checked separately (best effort, see <see cref="ReportEventGridLeg"/>).</summary>
+    /// <summary>Every service an order that completes passes through. Since Milestone 7b that
+    /// includes the ERP leg (Workers.Erp and LegacyErp.Adapter, after Completed). Workers.Notification
+    /// isn't here: the Event Grid leg is checked separately (best effort, see
+    /// <see cref="ReportEventGridLeg"/>).</summary>
     private static readonly string[] CompletedOrderServices =
     [
         "Storefront.Web", "Orders.Api", "OrderFulfillment.Orchestrator",
         "Workers.Inventory", "Workers.Payment", "Workers.Shipping",
         "Inventory.Api", "FakePaymentGateway", "Shipping.Api", "FakeShippingCarrier",
+        "Workers.Erp", "LegacyErp.Adapter",
     ];
 
     /// <summary>The saga's spans: the trigger, the orchestration, every step's activity, the reply relay.</summary>
@@ -27,6 +29,16 @@ public sealed partial class StorefrontEndToEndTests
         "function StartFulfillment", "orchestration:OrderFulfillmentOrchestrator",
         "activity:SendReserveInventory", "activity:SendChargePayment", "activity:SendArrangeShipment",
         "activity:UpdateOrderStatus", "function RelayFulfillmentReply",
+        "activity:SendSubmitOrderToErp",
+    ];
+
+    /// <summary>Milestone 7b: the ERP leg, each span with the service that must own it: the saga's
+    /// send, Workers.Erp's consume of erp-queue, and the adapter's POST.</summary>
+    private static readonly (string Service, string Span)[] ErpLegSpans =
+    [
+        ("OrderFulfillment.Orchestrator", "activity:SendSubmitOrderToErp"),
+        ("Workers.Erp", "erp-queue process"),
+        ("LegacyErp.Adapter", "POST /erp/SubmitOrderRecord"),
     ];
 
     private static readonly TimeSpan TraceArrival = TimeSpan.FromSeconds(90);
@@ -61,6 +73,7 @@ public sealed partial class StorefrontEndToEndTests
             $"@TraceId = '{trace}'",
             e => CompletedOrderServices.All(s => e.Any(x => x.IsSpan && x.Service == s))
                 && SagaSpans.All(n => e.Any(x => x.IsSpan && x.Name == n))
+                && ErpLegSpans.All(l => e.Any(x => x.IsSpan && x.Service == l.Service && x.Name == l.Span))
                 && Statuses(e).IsSupersetOf(["InventoryReserved", "PaymentCharged", "Shipped", "Completed"])
                 && e.Any(x => x.IsSpan && x.Service == GatewayService)
                 && e.Any(x => !x.IsSpan && x.Service == GatewayService)
@@ -70,6 +83,8 @@ public sealed partial class StorefrontEndToEndTests
 
         Assert.All(CompletedOrderServices, service => Assert.True(spans.Any(s => s.Service == service), $"No span from {service} in trace {trace}."));
         Assert.All(SagaSpans, name => Assert.True(spans.Any(s => s.Name == name), $"No '{name}' span in trace {trace}."));
+        Assert.All(ErpLegSpans, leg => Assert.True(spans.Any(s => s.Service == leg.Service && s.Name == leg.Span), $"No '{leg.Span}' span from {leg.Service} in trace {trace}."));
+        Assert.Contains(spans, s => s.Service == "Workers.Erp" && s.Name == "erp-queue process" && s.Attributes.GetValueOrDefault("order.id") == orderId.ToString());
         Assert.Superset(new HashSet<string> { "InventoryReserved", "PaymentCharged", "Shipped", "Completed" }, Statuses(events));
         AssertNoOrphans(spans, testSpan);
         AssertTheGatewayIsBetweenStorefrontAndOrdersApi(spans);

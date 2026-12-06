@@ -22,12 +22,14 @@ public sealed class ComposeStack : IDisposable
     private readonly HttpClient _inventory = new() { BaseAddress = Url("INVENTORY", "http://localhost:5101") };
     private readonly HttpClient _shipping = new() { BaseAddress = Url("SHIPPING", "http://localhost:5102") };
     private readonly HttpClient _gateway = new() { BaseAddress = Url("GATEWAY", "http://localhost:5104") };
+    private readonly HttpClient _erp = new() { BaseAddress = Url("ERP", "http://localhost:5103") };
 
     public ComposeStack()
     {
         var key = E2ESecrets.Get("INTERNAL_API_KEY");
         _inventory.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, key);
         _gateway.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, key);
+        _erp.DefaultRequestHeaders.Add(BuildingBlocks.ServiceAuth.InternalServiceAuthDefaults.HeaderName, key);
     }
 
     public async Task AuthenticateAsync()
@@ -115,12 +117,53 @@ public sealed class ComposeStack : IDisposable
     public async Task<JsonElement> ShipmentAsync(Guid orderId) =>
         await _shipping.GetFromJsonAsync<JsonElement>($"/v1/shipments/{orderId}");
 
+    /// <summary>Milestone 7b: GET /erp/OrderRecords/{orderId} on LegacyErp.Adapter (internal key),
+    /// the ERP's record in its own field names; null when it holds none.</summary>
+    public async Task<JsonElement?> ErpRecordAsync(Guid orderId)
+    {
+        using var response = await _erp.GetAsync($"/erp/OrderRecords/{orderId}");
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    /// <summary>Polls until the ERP holds the order's record (it lands after Completed, from
+    /// erp-queue), and returns it.</summary>
+    public async Task<JsonElement> WaitForErpRecordAsync(Guid orderId, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        do
+        {
+            try
+            {
+                if (await ErpRecordAsync(orderId) is { } record)
+                {
+                    return record;
+                }
+            }
+            catch (HttpRequestException)
+            {
+                // The adapter is still starting (the outage test restarts it).
+            }
+
+            await Task.Delay(1000);
+        }
+        while (DateTime.UtcNow < deadline);
+
+        throw new TimeoutException($"The ERP had no record of order {orderId} after {timeout}.");
+    }
+
     public void Dispose()
     {
         _orders.Dispose();
         _inventory.Dispose();
         _shipping.Dispose();
         _gateway.Dispose();
+        _erp.Dispose();
     }
 
     private static Uri Url(string service, string fallback) =>

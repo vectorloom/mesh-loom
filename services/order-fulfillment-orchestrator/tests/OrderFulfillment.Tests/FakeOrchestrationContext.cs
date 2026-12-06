@@ -29,6 +29,9 @@ public sealed class FakeOrchestrationContext(FulfillmentInput input) : TaskOrche
 
     public List<(string Name, object? Input)> ActivityCalls { get; } = [];
 
+    /// <summary>The options (retry policy) of each activity's most recent call, by name.</summary>
+    public Dictionary<string, TaskOptions?> ActivityOptions { get; } = [];
+
     public List<object?> CustomStatuses { get; } = [];
 
     public IReadOnlyList<LogEntry> Logs => _logs.Entries;
@@ -63,6 +66,7 @@ public sealed class FakeOrchestrationContext(FulfillmentInput input) : TaskOrche
     public override Task<TResult> CallActivityAsync<TResult>(TaskName name, object? input = null, TaskOptions? options = null)
     {
         ActivityCalls.Add((name.Name, input));
+        ActivityOptions[name.Name] = options;
         Journal.Add(name.Name == FulfillmentActivities.UpdateOrderStatus
             ? $"status:{((OrderStatusChange)input!).Status}"
             : $"activity:{name.Name}");

@@ -149,11 +149,13 @@ public sealed class TelemetryHygieneTests
         BusinessMetrics.SagaStepTimedOut("payment");
         BusinessMetrics.SagaCompensationFailed();
         BusinessMetrics.MessageDeadLettered("payment-queue");
+        BusinessMetrics.ErpSubmission(sent: true); // Milestone 7b
+        BusinessMetrics.ErpSubmission(sent: false);
 
         lock (tagValues)
         {
             Assert.NotEmpty(tagValues);
-            Assert.All(tagValues, tag => Assert.Matches(@"^(requires_review=(True|False)|fraud_check=(enabled|disabled|missing)|status=(Completed|Compensated|Failed)|step=(inventory|payment|shipment)|queue=[a-z-]+|health\.check\.(name|status)=.*)$", tag));
+            Assert.All(tagValues, tag => Assert.Matches(@"^(requires_review=(True|False)|fraud_check=(enabled|disabled|missing)|status=(Completed|Compensated|Failed)|step=(inventory|payment|shipment)|queue=[a-z-]+|outcome=(sent|not_sent)|health\.check\.(name|status)=.*)$", tag));
         }
     }
 

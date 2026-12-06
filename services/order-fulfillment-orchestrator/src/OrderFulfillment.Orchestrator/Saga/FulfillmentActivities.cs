@@ -35,6 +35,8 @@ public sealed class FulfillmentActivities(
     public const string SendRefundPayment = nameof(SendRefundPayment);
     public const string SendCancelShipment = nameof(SendCancelShipment);
     public const string UpdateOrderStatus = nameof(UpdateOrderStatus);
+    public const string SendSubmitOrderToErp = nameof(SendSubmitOrderToErp);
+    public const string RecordErpSubmissionNotSent = nameof(RecordErpSubmissionNotSent);
 
     [Function(SendReserveInventory)]
     public Task SendReserveInventoryAsync([ActivityTrigger] FulfillmentInput input, CancellationToken cancellationToken) =>
@@ -83,6 +85,41 @@ public sealed class FulfillmentActivities(
     [Function(SendCancelShipment)]
     public Task SendCancelShipmentAsync([ActivityTrigger] Guid orderId, CancellationToken cancellationToken) =>
         SendAsync(CancelShipment.QueueName, new CancelShipment(CommandIds.For<CancelShipment>(orderId), orderId), orderId, timeToLive: null, cancellationToken);
+
+    /// <summary>
+    /// Milestone 7b: a completed order to the ERP (erp-queue), fire and forget. No time-to-live:
+    /// unlike a forward command, nothing waits for it, so it must not expire with a step's
+    /// timeout. Data-minimized: no address, no token. Records erp.submissions (sent) once sent.
+    /// </summary>
+    [Function(SendSubmitOrderToErp)]
+    public async Task SendSubmitOrderToErpAsync([ActivityTrigger] ErpSubmission submission, CancellationToken cancellationToken)
+    {
+        await SendAsync(
+            SubmitOrderToErp.QueueName,
+            new SubmitOrderToErp(
+                CommandIds.For<SubmitOrderToErp>(submission.OrderId),
+                submission.OrderId,
+                submission.CustomerId,
+                submission.CustomerName,
+                submission.TotalAmount,
+                submission.OrderedAtUtc,
+                submission.CompletedAtUtc,
+                submission.Lines.Select(line => new SubmitOrderToErpLine(line.ProductId, line.Quantity, line.UnitPrice)).ToList()),
+            submission.OrderId,
+            timeToLive: null,
+            cancellationToken);
+        BusinessMetrics.ErpSubmission(sent: true);
+    }
+
+    /// <summary>Milestone 7b: erp.submissions (not_sent), called by the saga after
+    /// <see cref="SendSubmitOrderToErp"/> failed its retries, so the metric is recorded in an
+    /// activity and never by the replaying orchestrator function.</summary>
+    [Function(RecordErpSubmissionNotSent)]
+    public void RecordErpNotSent([ActivityTrigger] Guid orderId)
+    {
+        using var scope = logger.BeginOrderScope(orderId);
+        BusinessMetrics.ErpSubmission(sent: false);
+    }
 
     [Function(UpdateOrderStatus)]
     public async Task<bool> UpdateOrderStatusAsync([ActivityTrigger] OrderStatusChange change, CancellationToken cancellationToken)
