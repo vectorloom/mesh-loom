@@ -2,7 +2,7 @@
 
 [![build](https://github.com/vectorloom/mesh-loom/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/vectorloom/mesh-loom/actions/workflows/build.yml)
 
-A layered, event-driven order-processing system in .NET 10, built to show how the pieces of an Azure integration architecture fit together, and what each one costs, with every Azure service replaced by an emulator or a stand-in so the whole thing runs in `docker compose`. A customer checks out; the order is priced, checked for fraud, reserved, charged, shipped and completed (or compensated), and every step is one trace you can open.
+A layered, event-driven order-processing system in .NET 10, built to show how the pieces of an Azure integration architecture fit together, and what each one costs, with every Azure service replaced by an emulator or a stand-in so the whole thing runs in `docker compose`. A customer checks out; the order is priced, checked for fraud, reserved, charged, shipped and completed (or compensated), and every step is one trace you can open. The product catalog is 88 products from Microsoft's [Zava DIY sample dataset](https://github.com/microsoft/ai-tour-26-zava-diy-dataset-plus-mcp), used under the MIT License ([notice](seed-data/NOTICE-ZAVA.md)); mesh-loom isn't a Microsoft project.
 
 ## What it demonstrates
 
@@ -19,7 +19,7 @@ A layered, event-driven order-processing system in .NET 10, built to show how th
 
 ![One order's trace in the Aspire dashboard](docs/images/m6-single-trace.png)
 
-One order, one trace: the checkout, the gateway, Orders.Api, the saga, every worker and API, down to the last status update.
+One order, one trace: the checkout, Orders.Api, the saga, every worker and API, down to the last status update. This screenshot was taken before the gateway and the ERP step were added; both are in the same trace today.
 
 **Not in this repo (yet):** an Azure deployment (every Azure service above is an emulator or a local stand-in) and CI for the end-to-end tests (they run locally only). The full open list is in [docs/architecture.md](docs/architecture.md) §12.
 
@@ -36,12 +36,13 @@ services/<service>/            one solution per deployable service (14), each wi
   shared-building-blocks/      event bus, messaging and worker plumbing, service auth, observability, rules
 infra/                         docker-compose.yml, emulator configs, the OpenTelemetry Collector
 docs/                          architecture.md, adr/, coding-standards.md, local-development.md
+seed-data/                     the Zava DIY product catalog and its license notice
 build-all.sh                   builds and tests every solution
 ```
 
 ## Run it
 
-You need Docker and the .NET 10 SDK (`global.json`). Give Docker at least **4 GB** of memory: the idle stack is 22 containers using about 1.4 GB (measured with `docker stats`), and the full test run, Testcontainers included, ran in a Docker VM with 4 GB. The first `--build` pulls every base image and builds 13 service images, so expect several minutes.
+You need Docker and the .NET 10 SDK (`global.json`). Give Docker at least **4 GB** of memory: the idle stack is 23 containers (it used about 1.4 GB, measured with `docker stats`, before the ERP worker was added), and the full test run, Testcontainers included, ran in a Docker VM with 4 GB. The first `--build` pulls every base image and builds 14 service images, so expect several minutes.
 
 ```bash
 cp infra/.env.example infra/.env      # fill in every required value; the file explains each
@@ -74,5 +75,5 @@ The script ends with a per-solution pass/fail table. Warnings are errors in ever
 ## Read next
 
 - [docs/adr/README.md](docs/adr/README.md): the decision records, by theme.
-- [docs/architecture.md](docs/architecture.md): the layer mapping (§1), the emulator findings (§2a-2d), and each milestone as built (§6-19).
+- [docs/architecture.md](docs/architecture.md): the layer mapping (§1), the emulator findings (§2a-2d), and each milestone as built (§6-21).
 - [docs/coding-standards.md](docs/coding-standards.md): the rules every service follows.

@@ -26,9 +26,10 @@ namespace OrderFulfillment.Orchestrator.Saga;
 /// <para>
 /// A reply that arrives after its step timed out is safe. Every compensation is keyed by OrderId
 /// and idempotent, and a no-op when there's nothing to undo, so the saga can always send it
-/// without knowing whether the step happened. The commands share their step's queue, so a release
-/// sent after a reserve is handled after it. The reply relay drops replies for finished instances,
-/// and replies for a step the saga already gave up on are never waited for.
+/// without knowing whether the step happened. A compensation can still be handled before the
+/// command it undoes (for example while that command waits in delayed redelivery): it then leaves
+/// a tombstone, and the late command is refused (docs/adr/0011). The reply relay drops replies for
+/// finished instances, and replies for a step the saga already gave up on are never waited for.
 /// </para>
 /// </summary>
 public static class OrderFulfillmentSaga

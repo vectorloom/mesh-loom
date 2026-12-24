@@ -12,8 +12,9 @@ public sealed class FulfillmentOptions
     /// How long a forward step waits for its reply. Longer than a worker's whole retry window (the
     /// in-process retries plus delayed redeliveries of 30 s, 2 min and 5 min, about 8 minutes), so
     /// a step doesn't time out while its command is still being retried: by then the command has
-    /// either been handled or dead-lettered. A dead-lettered command must not be resubmitted for an
-    /// order whose saga already finished (docs/architecture.md section 13).
+    /// either been handled or dead-lettered. Resubmitting a dead-lettered command after the saga
+    /// has finished is safe: the compensation left a tombstone that refuses it
+    /// (docs/adr/0011-compensation-tombstones-and-command-ttl.md).
     /// </summary>
     public TimeSpan StepTimeout { get; set; } = TimeSpan.FromMinutes(10);
 
