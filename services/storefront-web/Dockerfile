@@ -4,8 +4,8 @@
 # Both images are pinned to exact versions (Milestone 5; StorefrontHostingTests and, since
 # Milestone 6 part 5b, DockerfileImagesArePinnedTests check it).
 # Pinned (Milestone 6 part 5b, DockerfileImagesArePinnedTests): the SDK is global.json's version,
-# runtime 10.0.15; tag@digest, which Renovate keeps current.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS build
+# runtime 10.0.16; tag@digest, which Renovate keeps current.
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS build
 WORKDIR /src
 
 COPY Directory.Build.props Directory.Packages.props global.json ./
@@ -28,9 +28,9 @@ COPY services/shared-building-blocks/src/BuildingBlocks.Observability/ services/
 COPY services/shared-building-blocks/src/BuildingBlocks.Data/ services/shared-building-blocks/src/BuildingBlocks.Data/
 RUN dotnet publish services/storefront-web/src/Storefront.Web/Storefront.Web.csproj -c Release -o /app
 
-# Pinned (Milestone 6 part 5b): the 10.0.15 runtime, which carries the shared framework's patched
+# Pinned (Milestone 6 part 5b): the 10.0.16 runtime, which carries the shared framework's patched
 # System.Security.Cryptography.Pkcs.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16@sha256:482bca7e7729e4a3231f67968b91a9ae167943e8d9f1c9b3e8f4ec0216c3afeb AS runtime
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app .
