@@ -38,3 +38,11 @@ tmp/
 
 ## Screenshots from tools/storefront-clickthrough (dotnet run BrowserFlows.cs)
 tools/storefront-clickthrough/out/
+
+## Claude Code local files
+.claude/
+
+## Certificates and private keys
+*.pfx
+*.pem
+*.key
