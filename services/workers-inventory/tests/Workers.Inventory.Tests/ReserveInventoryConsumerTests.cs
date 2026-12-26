@@ -163,6 +163,7 @@ public class ReserveInventoryConsumerTests
         host.InventoryApi.Respond = (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
 
         await host.DeliverAsync(command);
+        await host.Logs.WaitForDeadLetterAsync();
 
         var deliveries = 1 + WorkerTestSettings.DelayedRedeliveryIntervals.Length;
         var messageAttempts = 1 + BuildingBlocks.Messaging.Workers.WorkerConsumerPipeline.RetryLimit;
@@ -234,6 +235,7 @@ public class ReserveInventoryConsumerTests
         host.InventoryApi.Respond = (_, _, _) => Task.FromResult(Reservation(command, ReservationOutcome.Reserved));
 
         await host.DeliverAsync(command);
+        await host.Logs.WaitForDeadLetterAsync();
 
         var attempts = (1 + WorkerTestSettings.DelayedRedeliveryIntervals.Length) * (1 + BuildingBlocks.Messaging.Workers.WorkerConsumerPipeline.RetryLimit);
         Assert.Equal(attempts, filter.ConsumerCompletions);

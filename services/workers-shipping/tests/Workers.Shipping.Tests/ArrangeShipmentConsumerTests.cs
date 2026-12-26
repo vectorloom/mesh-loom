@@ -232,6 +232,7 @@ public class ArrangeShipmentConsumerTests
         host.ShippingApi.Respond = (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
 
         await host.DeliverAsync(command);
+        await host.Logs.WaitForDeadLetterAsync();
 
         var deliveries = 1 + WorkerTestSettings.DelayedRedeliveryIntervals.Length;
         var messageAttempts = 1 + WorkerConsumerPipeline.RetryLimit;
