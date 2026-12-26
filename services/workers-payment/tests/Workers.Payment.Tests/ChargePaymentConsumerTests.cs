@@ -175,6 +175,7 @@ public class ChargePaymentConsumerTests
         host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
 
         await host.DeliverAsync(command);
+        await host.Logs.WaitForDeadLetterAsync();
 
         var deliveries = 1 + WorkerTestSettings.DelayedRedeliveryIntervals.Length;
         var messageAttempts = 1 + WorkerConsumerPipeline.RetryLimit;
@@ -235,6 +236,7 @@ public class ChargePaymentConsumerTests
         host.PaymentGateway.Respond = (_, _, _) => Task.FromResult(Charge(command, ChargeStatus.Approved));
 
         await host.DeliverAsync(command);
+        await host.Logs.WaitForDeadLetterAsync();
 
         var attempts = (1 + WorkerTestSettings.DelayedRedeliveryIntervals.Length) * (1 + WorkerConsumerPipeline.RetryLimit);
         Assert.Equal(attempts, filter.ConsumerCompletions);

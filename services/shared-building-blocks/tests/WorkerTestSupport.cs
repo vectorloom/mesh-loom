@@ -94,6 +94,23 @@ public sealed class CapturingLoggerProvider : ILoggerProvider, ISupportExternalS
 
     public IReadOnlyList<LogEntry> Entries => _entries.ToList();
 
+    /// <summary>Waits for the message.dead_lettered alert, which ends the full cycle of retries and
+    /// delayed redeliveries. The harness's InactivityTask alone isn't enough for that: on a CI
+    /// runner it has completed between two redeliveries. Returns at the timeout too, so the
+    /// caller's own assertions report what is missing.</summary>
+    public async Task WaitForDeadLetterAsync()
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (waited.Elapsed < TimeSpan.FromSeconds(20)
+            && !_entries.Any(e => e.EventId == BuildingBlocks.Messaging.Workers.MessagingLogEvents.MessageDeadLettered))
+        {
+            await Task.Delay(50);
+        }
+
+        // Long enough for a wrongly duplicated alert to show up.
+        await Task.Delay(250);
+    }
+
     public ILogger CreateLogger(string categoryName) => new CapturingLogger(categoryName, this);
 
     public void SetScopeProvider(IExternalScopeProvider scopeProvider) => _scopes = scopeProvider;
