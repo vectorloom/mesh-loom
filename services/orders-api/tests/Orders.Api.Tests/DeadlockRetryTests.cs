@@ -30,7 +30,14 @@ public class DeadlockRetryTests(OrdersApiFixture fixture)
     /// Two transactions on the app's own OrdersDbContext (each run, as the app requires, inside its
     /// execution strategy) update two orders in opposite order. SQL Server picks one as the
     /// deadlock victim and rolls it back; the strategy runs the victim's whole transaction again,
-    /// and it commits. Both writes land; the victim's, which committed last, is what remains.
+    /// and it commits. Each side appends its name to both orders, so each write must show exactly
+    /// once: the survivor's first, then the victim's.
+    /// <para>
+    /// The victim's second attempt waits until the survivor has committed. Without that, the
+    /// strategy's immediate retry can read an order just before the survivor updates it, and then
+    /// fails on a stale RowVersion: a concurrency conflict, which the strategy rightly doesn't
+    /// retry, and not what this test is about.
+    /// </para>
     /// </summary>
     [Fact]
     public async Task TwoAppTransactions_LockingTwoOrdersInOppositeOrder_TheDeadlockVictimSucceedsOnRetry()
@@ -39,9 +46,11 @@ public class DeadlockRetryTests(OrdersApiFixture fixture)
         var second = await SeedOrderAsync();
         var xLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var yLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var xFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var yFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var x = Task.Run(() => UpdateBothAsync("x", first, second, xLocked, yLocked.Task));
-        var y = Task.Run(() => UpdateBothAsync("y", second, first, yLocked, xLocked.Task));
+        var x = Task.Run(() => UpdateBothAsync("x", first, second, xLocked, yLocked.Task, xFinished, yFinished.Task));
+        var y = Task.Run(() => UpdateBothAsync("y", second, first, yLocked, xLocked.Task, yFinished, xFinished.Task));
         var sides = await Task.WhenAll(x, y).WaitAsync(StepTimeout);
 
         // Exactly one side was the victim: its first attempt failed with a real 1205 and the
@@ -49,12 +58,12 @@ public class DeadlockRetryTests(OrdersApiFixture fixture)
         Assert.Equal([1, 2], sides.Select(s => s.Attempts).Order());
         var failures = sides.SelectMany(s => s.Failures).ToList();
         Assert.True(DeadlockRetryingExecutionStrategy.IsDeadlock(Assert.Single(failures)));
-        var victim = sides[0].Attempts == 2 ? "x" : "y";
+        var survivorThenVictim = sides[0].Attempts == 2 ? "yx" : "xy";
         var names = await fixture.WithDbContextAsync(db => db.Orders.AsNoTracking()
             .Where(o => o.Id == first || o.Id == second)
             .Select(o => o.RecipientName)
             .ToListAsync());
-        Assert.Equal([victim, victim], names);
+        Assert.Equal([survivorThenVictim, survivorThenVictim], names);
     }
 
     /// <summary>
@@ -120,42 +129,57 @@ public class DeadlockRetryTests(OrdersApiFixture fixture)
     }
 
     /// <summary>One side of the opposite-order pair: its first row, then (on the first attempt)
-    /// wait until the other side holds its own first row, then its second row. Returns how many
+    /// wait until the other side holds its own first row, then its second row. A second attempt
+    /// (the deadlock victim's) starts only once the other side has finished. Returns how many
     /// times the strategy ran it and what each failed attempt threw (the deadlock may surface on
     /// the read of the second row, while its reader is iterated, so it is caught here rather than
     /// by a command interceptor).</summary>
-    private async Task<(int Attempts, List<Exception> Failures)> UpdateBothAsync(string name, Guid firstId, Guid secondId, TaskCompletionSource locked, Task otherLocked)
+    private async Task<(int Attempts, List<Exception> Failures)> UpdateBothAsync(string name, Guid firstId, Guid secondId, TaskCompletionSource locked, Task otherLocked, TaskCompletionSource finished, Task otherFinished)
     {
         using var scope = fixture.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
         var attempts = 0;
         var failures = new List<Exception>();
-        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        try
         {
-            attempts++;
-            db.ChangeTracker.Clear();
-            try
+            await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
             {
-                await using var transaction = await db.Database.BeginTransactionAsync();
-
-                (await db.Orders.SingleAsync(o => o.Id == firstId)).RecipientName = name;
-                await db.SaveChangesAsync();
-                if (attempts == 1)
+                attempts++;
+                db.ChangeTracker.Clear();
+                if (attempts > 1)
                 {
-                    locked.TrySetResult();
-                    await otherLocked.WaitAsync(StepTimeout);
+                    await otherFinished.WaitAsync(StepTimeout);
                 }
 
-                (await db.Orders.SingleAsync(o => o.Id == secondId)).RecipientName = name;
-                await db.SaveChangesAsync();
-                await transaction.CommitAsync();
-            }
-            catch (Exception exception)
-            {
-                failures.Add(exception);
-                throw;
-            }
-        });
+                try
+                {
+                    await using var transaction = await db.Database.BeginTransactionAsync();
+
+                    (await db.Orders.SingleAsync(o => o.Id == firstId)).RecipientName += name;
+                    await db.SaveChangesAsync();
+                    if (attempts == 1)
+                    {
+                        locked.TrySetResult();
+                        await otherLocked.WaitAsync(StepTimeout);
+                    }
+
+                    (await db.Orders.SingleAsync(o => o.Id == secondId)).RecipientName += name;
+                    await db.SaveChangesAsync();
+                    await transaction.CommitAsync();
+                }
+                catch (Exception exception)
+                {
+                    failures.Add(exception);
+                    throw;
+                }
+            });
+        }
+        finally
+        {
+            // Also when this side failed, so that its error surfaces and not the other's timeout.
+            finished.TrySetResult();
+        }
+
         return (attempts, failures);
     }
 
