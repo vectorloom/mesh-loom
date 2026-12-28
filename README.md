@@ -17,9 +17,9 @@ A layered, event-driven order-processing system in .NET 10, built to show how th
 | **Enterprise systems** | Inventory.Api and Shipping.Api (each with its own SQL Server database), a legacy ERP adapter that every completed order reaches through the saga and an anti-corruption layer, a fake payment gateway and carrier | Azure SQL, third-party APIs |
 | **Observability** | OpenTelemetry + Serilog in one building block; one order is one trace across all 14 hosts | Azure Monitor / Application Insights |
 
-![One order's trace in the Aspire dashboard](docs/images/m6-single-trace.png)
+![One order's trace in the Aspire dashboard](docs/images/order-trace.png)
 
-One order, one trace: the checkout, Orders.Api, the saga, every worker and API, down to the last status update. This screenshot was taken before the gateway and the ERP step were added; both are in the same trace today.
+One order, one trace: the checkout, the gateway, Orders.Api, the saga, every worker and API, down to the last status update and the ERP submission. The dashboard counts 15 resources for the 14 hosts because the saga reports as two: the Functions host and its worker process.
 
 **Not in this repo (yet):** an Azure deployment (every Azure service above is an emulator or a local stand-in) and CI for the end-to-end tests (they run locally only). The full open list is in [docs/architecture.md](docs/architecture.md) §12.
 
